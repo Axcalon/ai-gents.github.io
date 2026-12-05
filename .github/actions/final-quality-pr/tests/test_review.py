@@ -1214,7 +1214,7 @@ def test_sweep_starts_reviews_only_for_idle_undecided_prs(monkeypatch, github_en
         "issues/8/comments?": held(8, "final-quality[bot]"),
         "issues/9/comments?": held(9, "other-app[bot]"),  # another App cannot hold a review
         "issues/comments": [], "/comments?": [],
-        "org/a/issues/": {"comments": 1},
+        "org/a/pulls/": {"comments": 1},
         "installation/repositories": {"repositories": [{"full_name": "org/a", "archived": False},
                                                        {"full_name": "org/b", "archived": False}]},
         "org/b/actions/workflows/pr-review.yml": review.GitHubError("workflow", "HTTP 404"),
@@ -1269,9 +1269,9 @@ def test_repository_scoped_sweep_reviews_only_its_own_prs_and_logs_them(monkeypa
     github = FakeGitHub({
         "installation/repositories": AssertionError("a repository sweep must not walk the installation"),
         "org/a/actions/workflows/pr-review.yml": {"id": 77},
+        "/comments?": [], "org/a/pulls/": {"comments": 0},
         "org/a/pulls": [{"number": 12, "draft": False, "updated_at": old, "head": {"sha": "c" * 40},
                          "base": {"ref": "main", "repo": {"default_branch": "main"}}}],
-        "/comments?": [], "org/a/issues/": {"comments": 0},
         "status=": {"workflow_runs": []},
         "dispatches": {},
     })
@@ -1498,3 +1498,33 @@ def test_a_sandboxed_command_cannot_read_the_reviewers_secrets(tmp_path, monkeyp
 
     assert "env-secret" not in output and "runner-file-secret" not in output and "tmp-file-secret" not in output
     assert "pr-sandbox" in output and "SUDO-WORKS" not in output and "net:200" in output
+
+
+def test_sweep_reads_held_repairs_without_the_issues_permission_and_isolates_pr_errors(monkeypatch, github_env):
+    old = "2020-01-01T00:00:00Z"
+
+    def pr(number):
+        return {"number": number, "draft": False, "updated_at": old, "head": {"sha": f"{number}" * 40},
+                "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+
+    monkeypatch.setenv("REVIEWER_APP", "final-quality")
+    github = FakeGitHub({
+        # The reviewer App holds no Issues permission: GitHub refuses the issue itself.
+        "/comments?": [],
+        "org/a/issues/": review.GitHubError("gh api", "HTTP 403: Resource not accessible by integration"),
+        "org/a/pulls/2": review.GitHubError("gh api repos/org/a/pulls/2 failed", "HTTP 502: Bad Gateway"),
+        "org/a/pulls/": {"comments": 0},
+        "org/a/actions/workflows/pr-review.yml": {"id": 77},
+        "org/a/pulls": [pr(1), pr(2), pr(3)],
+        "status=": {"workflow_runs": []},
+        "dispatches": {},
+    })
+    monkeypatch.setattr(review, "gh", github)
+
+    with pytest.raises(RuntimeError, match="1 repositories could not be swept"):
+        review.sweep("app-token", "org/a")
+
+    # PR 2's unreadable conversation fails the run but does not stop PR 3 behind it
+    assert [call["payload"]["inputs"]["pr"] for call in github.calls if call["payload"]] == ["1", "3"]
+    log = github_env.read_text()
+    assert "HTTP 502: Bad Gateway" in log and "Started 2 review(s) across 1 repositories." in log

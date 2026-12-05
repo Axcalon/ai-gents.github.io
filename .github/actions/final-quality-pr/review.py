@@ -931,7 +931,8 @@ def awaiting_author(repo, number, head, comments=None, token=None):
     if not app:
         return False  # without this reviewer's identity no comment is trusted to hold reviews
     if comments is None:
-        comments = gh("api", f"repos/{repo}/issues/{number}", token=token).get("comments", 0)
+        # The pulls endpoint carries the conversation's comment count too; the App has no Issues permission.
+        comments = gh("api", f"repos/{repo}/pulls/{number}", token=token).get("comments", 0)
     latest = newest(f"repos/{repo}/issues/{number}/comments", comments, count=1, token=token)
     if not latest:
         return False
@@ -1094,11 +1095,14 @@ def sweep(token, repository=""):
     started, failed = 0, 0
     for repo in repos:
         try:
-            started += sweep_repository(repo, token, log=bool(repository))
+            count, errors = sweep_repository(repo, token, log=bool(repository))
         except GitHubError as exc:
-            # One unreadable repository must not hide the others; the run still fails so it is seen and retried.
-            failed += 1
-            if repository:
+            count, errors = 0, [exc]
+        # One unreadable repository or PR must not hide the others; the run still fails so it is seen and retried.
+        started += count
+        failed += bool(errors)
+        if repository:
+            for exc in errors:
                 summary(str(exc))
     # Installation-wide, only counts are printed: that log may be visible more widely than the repositories.
     summary(f"Started {started} review(s) across {len(repos)} repositories.")
@@ -1107,20 +1111,20 @@ def sweep(token, repository=""):
 
 
 def sweep_repository(repo, token, log=False):
-    """Dispatch reviews for one repository's idle PRs; returns how many started."""
+    """Dispatch reviews for one repository's idle PRs; returns how many started and each PR's error."""
     try:
         workflow = gh("api", f"repos/{repo}/actions/workflows/pr-review.yml", token=token)
     except GitHubError as exc:
         if "HTTP 404" in exc.output:  # this repository has no reviewer
-            return 0
+            return 0, []
         raise
-    started = 0
+    started, errors = 0, []
     pulls = listing(f"repos/{repo}/pulls?state=open", token)
     default = pulls[0]["base"]["repo"]["default_branch"] if pulls else ""
     idle = [row for row in pulls if not row["draft"] and row["base"]["ref"] == default
             and iso_age(row["updated_at"]) > SWEEP_IDLE_SECONDS]
     if not idle:
-        return 0
+        return 0, []
     active = set()
     for state in ("requested", "queued", "in_progress", "waiting", "pending"):
         for run in listing(f"repos/{repo}/actions/workflows/{workflow['id']}/runs?status={state}", token,
@@ -1135,14 +1139,18 @@ def sweep_repository(repo, token, log=False):
     for row in idle:
         if str(row["number"]) in active:
             continue
-        if awaiting_author(repo, row["number"], row["head"]["sha"], token=token):
-            continue  # its repair for this head is posted and waits for the author
-        gh("api", "--method", "POST", f"repos/{repo}/actions/workflows/{workflow['id']}/dispatches", token=token,
-           payload={"ref": default, "inputs": {"pr": str(row["number"]), "apply": "true"}})
+        try:
+            if awaiting_author(repo, row["number"], row["head"]["sha"], token=token):
+                continue  # its repair for this head is posted and waits for the author
+            gh("api", "--method", "POST", f"repos/{repo}/actions/workflows/{workflow['id']}/dispatches", token=token,
+               payload={"ref": default, "inputs": {"pr": str(row["number"]), "apply": "true"}})
+        except GitHubError as exc:
+            errors.append(exc)  # the other idle PRs are still started
+            continue
         if log:
             summary(f"Started a review for idle PR #{row['number']}.")
         started += 1
-    return started
+    return started, errors
 
 
 # ---------------------------------------------------------------- entry point
