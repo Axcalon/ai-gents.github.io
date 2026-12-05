@@ -1264,6 +1264,41 @@ def test_an_unreadable_repository_fails_the_sweep_after_the_others_are_swept(mon
     assert [call["payload"]["inputs"]["pr"] for call in github.calls if call["payload"]] == ["1"]
 
 
+def test_repository_scoped_sweep_reviews_only_its_own_prs_and_logs_them(monkeypatch, github_env, tmp_path):
+    old = "2020-01-01T00:00:00Z"
+    github = FakeGitHub({
+        "installation/repositories": AssertionError("a repository sweep must not walk the installation"),
+        "org/a/actions/workflows/pr-review.yml": {"id": 77},
+        "org/a/pulls": [{"number": 12, "draft": False, "updated_at": old, "head": {"sha": "c" * 40},
+                         "base": {"ref": "main", "repo": {"default_branch": "main"}}}],
+        "/comments?": [], "org/a/issues/": {"comments": 0},
+        "status=": {"workflow_runs": []},
+        "dispatches": {},
+    })
+    monkeypatch.setattr(review, "gh", github)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "org/a")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("SWEEP_SCOPE", "repository")
+    monkeypatch.setattr(review.sys, "argv", ["review.py", "sweep"])
+
+    review.main()
+
+    assert [call["args"][-1] for call in github.calls if call["payload"]] == [
+        "repos/org/a/actions/workflows/77/dispatches"]
+    assert "Started a review for idle PR #12." in github_env.read_text()
+
+
+def test_repository_scoped_sweep_failure_names_githubs_answer(monkeypatch, github_env):
+    github = FakeGitHub({"org/a/actions/workflows/pr-review.yml": review.GitHubError(
+        "gh api repos/org/a/actions/workflows/pr-review.yml failed", "HTTP 403: Resource not accessible by integration")})
+    monkeypatch.setattr(review, "gh", github)
+
+    with pytest.raises(RuntimeError, match="1 repositories could not be swept"):
+        review.sweep("app-token", "org/a")
+
+    assert "Resource not accessible by integration" in github_env.read_text()
+
+
 def test_organization_tools_read_companion_repositories_with_the_read_token(monkeypatch):
     import base64
 

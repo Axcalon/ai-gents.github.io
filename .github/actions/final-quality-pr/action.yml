@@ -31,6 +31,9 @@ inputs:
   trusted-head:
     description: Head commit a maintainer already authorized for merging
     default: ''
+  sweep-scope:
+    description: "sweep: 'repository' (this repository only, PRs logged) or 'installation' (every App repository)"
+    default: installation
 outputs:
   pr:
     description: PR number reviewed
@@ -152,12 +155,14 @@ runs:
         client-id: ${{ inputs.app-client-id }}
         private-key: ${{ inputs.app-private-key }}
         owner: ${{ github.repository_owner }}
+        repositories: ${{ inputs.sweep-scope == 'repository' && github.event.repository.name || '' }}
         permission-actions: write
         permission-pull-requests: read
     - name: Start reviews for idle pull requests
       if: inputs.phase == 'sweep'
       shell: bash
       env:
+        SWEEP_SCOPE: ${{ inputs.sweep-scope }}
         PR_REVIEW_GITHUB_TOKEN: ${{ steps.sweep-app.outputs.token }}
         REVIEWER_APP: ${{ steps.sweep-app.outputs.app-slug }}
       run: python3 "$GITHUB_ACTION_PATH/review.py" sweep

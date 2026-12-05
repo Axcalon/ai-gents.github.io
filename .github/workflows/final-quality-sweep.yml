@@ -1,8 +1,8 @@
 name: Final quality sweep
 
-# Hourly safety net: starts a Final quality review for every ready PR across the
-# GitHub App's repositories that has been idle with no review queued or running.
-# It lives next to the shared action so it always runs the reviewed default-branch copy.
+# Hourly safety net: starts a Final quality review for every ready PR of this repository
+# that has been idle with no review queued or running. Every reviewed repository runs its own
+# copy, so a PR is never dispatched twice and each log can name its PRs.
 on:
   schedule:
     - cron: '17 * * * *'
@@ -29,6 +29,7 @@ jobs:
       - uses: ./.github/actions/final-quality-pr
         with:
           phase: sweep
+          sweep-scope: repository
           github-token: ${{ github.token }}
           app-client-id: ${{ vars.FINAL_QUALITY_PR_CLIENT_ID }}
           app-private-key: ${{ secrets.FINAL_QUALITY_PR_APP_KEY }}
