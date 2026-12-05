@@ -1078,11 +1078,14 @@ def listing(path, token, key=None, pages=30):
     return rows
 
 
-def sweep(token):
-    """Start a review for every open, ready PR that has been idle without a decision."""
-    repos = []
+def sweep(token, repository=""):
+    """Start a review for every open, ready PR that has been idle without a decision.
+
+    With `repository`, only that repository is swept (each repository's own hourly workflow)
+    and its PR numbers and errors are logged, since the log is that repository's own."""
+    repos = [repository] if repository else []
     page = 1
-    while True:
+    while not repository:
         data = gh("api", f"installation/repositories?per_page=100&page={page}", token=token)
         repos += [row["full_name"] for row in data["repositories"] if not row["archived"]]
         if len(data["repositories"]) < 100:
@@ -1091,17 +1094,19 @@ def sweep(token):
     started, failed = 0, 0
     for repo in repos:
         try:
-            started += sweep_repository(repo, token)
-        except GitHubError:
+            started += sweep_repository(repo, token, log=bool(repository))
+        except GitHubError as exc:
             # One unreadable repository must not hide the others; the run still fails so it is seen and retried.
             failed += 1
-    # Only counts are printed: this log may be visible more widely than the repositories.
+            if repository:
+                summary(str(exc))
+    # Installation-wide, only counts are printed: that log may be visible more widely than the repositories.
     summary(f"Started {started} review(s) across {len(repos)} repositories.")
     if failed:
         raise RuntimeError(f"{failed} repositories could not be swept.")
 
 
-def sweep_repository(repo, token):
+def sweep_repository(repo, token, log=False):
     """Dispatch reviews for one repository's idle PRs; returns how many started."""
     try:
         workflow = gh("api", f"repos/{repo}/actions/workflows/pr-review.yml", token=token)
@@ -1134,6 +1139,8 @@ def sweep_repository(repo, token):
             continue  # its repair for this head is posted and waits for the author
         gh("api", "--method", "POST", f"repos/{repo}/actions/workflows/{workflow['id']}/dispatches", token=token,
            payload={"ref": default, "inputs": {"pr": str(row["number"]), "apply": "true"}})
+        if log:
+            summary(f"Started a review for idle PR #{row['number']}.")
         started += 1
     return started
 
@@ -1165,7 +1172,7 @@ def main():
     state_file = Path(os.environ["RUNNER_TEMP"]) / "pr-review-snapshot.json"
     mode = sys.argv[1]
     if mode == "sweep":
-        sweep(os.environ["PR_REVIEW_GITHUB_TOKEN"])
+        sweep(os.environ["PR_REVIEW_GITHUB_TOKEN"], repo if os.environ.get("SWEEP_SCOPE") == "repository" else "")
         return
     if mode == "scope":
         saved = json.loads(state_file.read_text())
