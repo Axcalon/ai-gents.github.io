@@ -40,7 +40,8 @@ outputs:
     value: ${{ steps.snapshot.outputs.pr }}
   decision:
     description: Review decision for the publication phase
-    value: ${{ steps.review.outputs.decision }}
+    # A reopened PR the reviewer must close again without a new review gets its decision from the snapshot.
+    value: ${{ steps.review.outputs.decision || steps.snapshot.outputs.decision }}
 runs:
   using: composite
   steps:
@@ -72,7 +73,7 @@ runs:
       # Only for a trusted PR (author with write access, or a maintainer started the review). An outside author's PR
       # never gets other repositories. This owner-wide token never reaches the model's process: the next step,
       # which loads no third-party code, uses and revokes it.
-      if: steps.snapshot.outputs.pr != '' && steps.snapshot.outputs.trusted == 'true'
+      if: steps.snapshot.outputs.pr != '' && steps.snapshot.outputs.decision == '' && steps.snapshot.outputs.trusted == 'true'
       id: org-scope
       uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
@@ -104,25 +105,25 @@ runs:
         permission-contents: read
         permission-pull-requests: read
     - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-      if: steps.snapshot.outputs.pr != ''
+      if: steps.snapshot.outputs.pr != '' && steps.snapshot.outputs.decision == ''
       with:
         node-version: '22'
         package-manager-cache: false
     - name: Install current reviewer runtime
-      if: steps.snapshot.outputs.pr != ''
+      if: steps.snapshot.outputs.pr != '' && steps.snapshot.outputs.decision == ''
       shell: bash
       run: |
         python3 -m venv "$RUNNER_TEMP/pr-review-venv"
         "$RUNNER_TEMP/pr-review-venv/bin/python" -m pip install --quiet 'chack-agent @ git+https://github.com/carlospolop/chack-agent.git@master'
         npm install --global --silent @openai/codex@latest
     - name: Prepare the command sandbox
-      if: steps.snapshot.outputs.pr != ''
+      if: steps.snapshot.outputs.pr != '' && steps.snapshot.outputs.decision == ''
       shell: bash
       run: |
         sudo useradd --system --no-create-home --shell /bin/bash pr-sandbox
         sudo install -d -o pr-sandbox -g pr-sandbox /srv/pr-sandbox /srv/pr-sandbox/home
     - name: Decide merge, repair or close
-      if: steps.snapshot.outputs.pr != ''
+      if: steps.snapshot.outputs.pr != '' && steps.snapshot.outputs.decision == ''
       id: review
       shell: bash
       env:
