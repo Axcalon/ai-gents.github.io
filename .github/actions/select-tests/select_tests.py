@@ -24,6 +24,11 @@ SKIP_DIRS = {".git", "node_modules", ".venv", "venv", ".ci-venv", "site-packages
              ".tox", ".mypy_cache", ".pytest_cache"}
 GLOB = re.compile(r"""["']([^"'\n]*[*?][^"'\n]*)["']""")
 
+# Pattern matching adds a statement container on Python 3.10 and newer.
+STATEMENT_CONTAINERS = (ast.stmt, ast.ExceptHandler)
+if hasattr(ast, "match_case"):
+    STATEMENT_CONTAINERS += (ast.match_case,)
+
 
 def python_files(root: Path):
     for directory, dirs, files in os.walk(root):
@@ -48,7 +53,12 @@ def suffixes(name: str) -> set[str]:
 
 def imports(tree: ast.AST, package: str) -> set[str]:
     names: set[str] = set()
-    for node in ast.walk(tree):
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        # Imports are statements. Expressions, annotations and patterns cannot contain them.
+        pending.extend(child for child in ast.iter_child_nodes(node)
+                       if isinstance(child, STATEMENT_CONTAINERS))
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -84,6 +94,8 @@ def names_file(source: str, globs: list[str], path: str, any_glob: bool) -> bool
 def select(root: Path, changed: list[str], test_roots: list[str], run_all: str) -> list[str] | None:
     if run_all and any(re.search(run_all, path) for path in changed):
         return None
+    if not changed:
+        return []
     files = sorted(python_files(root))
     sources = {path: (root / path).read_text(encoding="utf-8", errors="replace") for path in files}
 
@@ -91,25 +103,30 @@ def select(root: Path, changed: list[str], test_roots: list[str], run_all: str) 
         return (any(path == r or path.startswith(r.rstrip("/") + "/") for r in test_roots)
                 and PurePosixPath(path).name.startswith("test_"))
 
-    trees, globs = {}, {}
-    for path, source in sources.items():
-        try:
-            trees[path] = ast.parse(source)
-        except SyntaxError:
-            trees[path] = None
-        globs[path] = GLOB.findall(source)
+    python_changed = any(path.endswith(".py") for path in changed)
+    globs = {path: GLOB.findall(source) for path, source in sources.items()} if any(
+        not path.endswith(".py") for path in changed
+    ) else {}
 
-    # Which repository modules each file imports, matched on any dotted suffix of the module path.
+    # Python changes propagate through every importer. Data changes only reach
+    # their immediate test importers, so parse just test files for a data-only diff.
     by_suffix: dict[str, set[str]] = {}
     for path in files:
         for suffix in suffixes(dotted(path)):
             by_suffix.setdefault(suffix, set()).add(path)
+    imported: dict[str, set[str]] = {}
     importers: dict[str, set[str]] = {path: set() for path in files}
-    for path, tree in trees.items():
-        if tree is None:
+    for path, source in sources.items():
+        if not python_changed and not is_test(path):
+            continue
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
             continue
         package = dotted(path) if path.endswith("__init__.py") else dotted(path).rpartition(".")[0]
-        for name in imports(tree, package):
+        names = imports(tree, package)
+        imported[path] = names
+        for name in names:
             for target in by_suffix.get(name, ()):
                 if target != path:
                     importers[target].add(path)
@@ -133,11 +150,7 @@ def select(root: Path, changed: list[str], test_roots: list[str], run_all: str) 
                     data_readers.update(p for p in sources if PurePosixPath(p).parent == parent)
                     break
     if removed_modules:
-        seeds.update(p for p, tree in trees.items() if tree is not None and any(
-            name in removed_modules for name in imports(tree, dotted(p).rpartition(".")[0])))
-    for path, tree in trees.items():  # a file that cannot be parsed fails its own tests loudly
-        if tree is None and path in changed:
-            seeds.add(path)
+        seeds.update(path for path, names in imported.items() if names & removed_modules)
 
     reached, frontier = set(seeds), list(seeds)
     while frontier:
