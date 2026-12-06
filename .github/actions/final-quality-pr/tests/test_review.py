@@ -60,6 +60,13 @@ def writers(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_event(monkeypatch):
+    """No GitHub event unless a test sets one; CI's own event must not leak in."""
+    for name in ("GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def never_closed(monkeypatch):
     """The reviewer has not closed the PR before, unless a test says so."""
     monkeypatch.setattr(review, "earlier_closes", lambda _repo, _number: [])
