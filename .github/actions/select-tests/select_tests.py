@@ -24,6 +24,11 @@ SKIP_DIRS = {".git", "node_modules", ".venv", "venv", ".ci-venv", "site-packages
              ".tox", ".mypy_cache", ".pytest_cache"}
 GLOB = re.compile(r"""["']([^"'\n]*[*?][^"'\n]*)["']""")
 
+# Pattern matching adds a statement container on Python 3.10 and newer.
+STATEMENT_CONTAINERS = (ast.stmt, ast.ExceptHandler)
+if hasattr(ast, "match_case"):
+    STATEMENT_CONTAINERS += (ast.match_case,)
+
 
 def python_files(root: Path):
     for directory, dirs, files in os.walk(root):
@@ -53,7 +58,7 @@ def imports(tree: ast.AST, package: str) -> set[str]:
         node = pending.pop()
         # Imports are statements. Expressions, annotations and patterns cannot contain them.
         pending.extend(child for child in ast.iter_child_nodes(node)
-                       if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)))
+                       if isinstance(child, STATEMENT_CONTAINERS))
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
