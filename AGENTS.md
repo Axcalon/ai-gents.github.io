@@ -13,9 +13,6 @@
 
 ## PR and Orca worktree lifecycle
 
-- **Main-only pull requests.** All agents must open pull requests against `main` and use a separate branch for changes. Make all changes to `main` through a pull request.
-- **Final quality review.** The [Final quality PR agent](.github/workflows/pr-review.yml) reviews every PR, alone merges into `main`, and explains each merge or close in a PR comment. Watch each PR you open until it is merged or closed and start dependent work only after the merge; a close usually needs rework: fix what its comment names, push, and reopen the PR.
-- Deliver the pull request URL for each requested change. A draft PR is fine while work continues.
 - **Keep every PR complete and scoped.** Include all changes needed to fulfill the requested task (including required tests and documentation) in that PR; do not leave necessary changes only in a local edit, another branch, or a worktree. Before opening or updating the PR, review its diff against the default branch and discard unrelated or unnecessary changes introduced by this task from both the PR and the local task branch/worktree; do not leave stray task edits or commits behind. Preserve other people's or pre-existing work, and report uncertain ownership instead of discarding it.
 - If a task will not produce a PR, safely remove only its own task branch (local and remote) and Orca/git worktree after preserving valuable or uncommitted work. Do not leave abandoned branches or worktrees. If cleanup would risk data loss or affect someone else's work, report the blocker rather than deleting it or claiming completion.
 - Keep the branch and worktree while its PR is open. After verifying the PR is merged, delete its task branch (remote and local) and Orca/git worktree and verify cleanup. Never delete default, protected, shared, unrelated, or dirty branches/worktrees; respect reviews, required checks, and branch protection.
