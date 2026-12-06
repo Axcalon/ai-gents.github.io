@@ -1,5 +1,6 @@
 import Head from 'next/head';
 import Image from 'next/image';
+import Link from 'next/link';
 import { Fragment, useState } from 'react';
 import { useTypewriter } from '../hooks/use-typewriter';
 import { domain } from '../data/landing-domains';
@@ -103,7 +104,7 @@ export default function Landing() {
           <a href={`https://docs.${domain}/`} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-4">Docs</a>
           <a href={"#contact"} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-5">Contact</a>
           <a href={`https://dashboard.${domain}/auth/login`} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-6">Log in</a>
-          <a href={"/request-access/"} style={{"marginLeft": "6px", "padding": "8px 16px", "borderRadius": "10px", "fontWeight": "500", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 24px -4px rgba(75,240,192,0.6)"}} className="nx-hover-7">Request access</a>
+          <Link href="/request-access/" style={{"marginLeft": "6px", "padding": "8px 16px", "borderRadius": "10px", "fontWeight": "500", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 24px -4px rgba(75,240,192,0.6)"}} className="nx-hover-7">Request access</Link>
         </nav>
       </div>
     </header>
@@ -116,7 +117,7 @@ export default function Landing() {
         <h1 style={{"margin": "0", "maxWidth": "960px", "fontSize": "clamp(40px,6.2vw,72px)", "lineHeight": "1.04", "fontWeight": "500", "letterSpacing": "-0.035em", "textWrap": "balance"}}>Axcalon - <span style={{"color": "#4BF0C0", "textShadow": "0 0 40px rgba(75,240,192,0.35)"}}>Agentic Offensive Security Platform</span></h1>
         <p style={{"margin": "0", "maxWidth": "660px", "fontSize": "18px", "lineHeight": "1.55", "color": "rgba(230,236,244,0.62)", "textWrap": "pretty"}}>Axcalon finds zero-days, exploits them and proves every finding with a PoC and a fix in every kind of code or infrastructure.</p>
         <div style={{"display": "flex", "gap": "12px", "flexWrap": "wrap", "justifyContent": "center"}}>
-          <a href={"/request-access/"} style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 34px -6px rgba(75,240,192,0.7)"}} className="nx-hover-8">Request access</a>
+          <Link href="/request-access/" style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 34px -6px rgba(75,240,192,0.7)"}} className="nx-hover-8">Request access</Link>
           <a href={`https://dashboard.${domain}/auth/login`} style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#E6ECF4", "background": "rgba(255,255,255,0.05)", "border": "1px solid rgba(255,255,255,0.12)", "backdropFilter": "blur(12px)"}} className="nx-hover-9">Log in</a>
         </div>
         <span style={{"marginTop": "-12px", "fontSize": "13px", "color": "rgba(230,236,244,0.5)"}}>Axcalon is available to approved teams only. Tell us what you want tested and we&apos;ll review your request.</span>
@@ -454,7 +455,7 @@ export default function Landing() {
           <h2 style={{"margin": "0", "fontSize": "clamp(30px,4.4vw,52px)", "lineHeight": "1.08", "fontWeight": "500", "letterSpacing": "-0.03em"}}>Find your vulnerabilities<br />before they <span style={{"color": "#4BF0C0", "whiteSpace": "nowrap"}}>{typed}<span style={{"display": "inline-block", "width": "0.08em", "height": "0.9em", "marginLeft": "3px", "verticalAlign": "-0.08em", "background": "#4BF0C0", "animation": "nxblink 1s steps(1) infinite"}}></span></span></h2>
           <p style={{"margin": "0", "maxWidth": "560px", "fontSize": "16px", "lineHeight": "1.6", "color": "rgba(230,236,244,0.62)", "textWrap": "pretty"}}>Axcalon is invite-only. Request access and tell us what you want tested: a repository, your company, a web app or a mobile app. Once approved, you can launch scans yourself.</p>
           <div style={{"display": "flex", "gap": "12px", "flexWrap": "wrap", "justifyContent": "center"}}>
-            <a href={"/request-access/"} style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 34px -6px rgba(75,240,192,0.7)"}} className="nx-hover-16">Request access</a>
+            <Link href="/request-access/" style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 34px -6px rgba(75,240,192,0.7)"}} className="nx-hover-16">Request access</Link>
             <a href={`https://dashboard.${domain}/auth/login`} style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#E6ECF4", "background": "rgba(255,255,255,0.05)", "border": "1px solid rgba(255,255,255,0.12)"}} className="nx-hover-17">Log in</a>
           </div>
         </div>

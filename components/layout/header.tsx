@@ -15,12 +15,14 @@ export interface HeaderProps extends Omit<BoxProps, 'children'> {}
 
 export const Header = (props: HeaderProps) => {
   const ref = React.useRef<HTMLHeadingElement>(null)
-  const [y, setY] = React.useState(0)
-  const { height = 0 } = ref.current?.getBoundingClientRect() ?? {}
+  const [scrolledPastHeader, setScrolledPastHeader] = React.useState(false)
 
   const { scrollY } = useScroll()
   React.useEffect(() => {
-    return scrollY.onChange(() => setY(scrollY.get()))
+    return scrollY.on('change', (y) => {
+      const height = ref.current?.getBoundingClientRect().height ?? 0
+      setScrolledPastHeader(y > height)
+    })
   }, [scrollY])
 
   const bg = useColorModeValue('whiteAlpha.700', 'rgba(29, 32, 37, 0.7)')
@@ -37,9 +39,9 @@ export const Header = (props: HeaderProps) => {
       borderColor="whiteAlpha.100"
       transitionProperty="common"
       transitionDuration="normal"
-      bg={y > height ? bg : ''}
-      boxShadow={y > height ? 'md' : ''}
-      borderBottomWidth={y > height ? '1px' : ''}
+      bg={scrolledPastHeader ? bg : ''}
+      boxShadow={scrolledPastHeader ? 'md' : ''}
+      borderBottomWidth={scrolledPastHeader ? '1px' : ''}
       {...props}
     >
       <Container maxW="container.2xl" px="8" py="4">
