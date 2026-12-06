@@ -20,9 +20,9 @@ Turnstile runs only after the visitor clicks "Verify I’m human"; each submissi
 still requires a fresh token. Managed Turnstile may complete without a second
 checkbox interaction, since Cloudflare decides whether one is needed.
 
-Run `npm ci`, `npm run build`, then `npx --no-install next export`. Preview
-`out/` using a static HTTP server and check `/` and `/request-access/` at both
-mobile and desktop widths. The push to `main` deploys through GitHub Pages.
+With Node.js 24, run `npm ci` and `npm run build`. Preview the exported
+`out/` directory using a static HTTP server and check `/` and `/request-access/` at
+both mobile and desktop widths. The push to `main` deploys through GitHub Pages.
 
 ### CI dependency reuse
 
