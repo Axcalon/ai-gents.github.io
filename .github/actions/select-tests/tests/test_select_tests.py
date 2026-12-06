@@ -124,3 +124,29 @@ def test_the_action_step_selects_for_every_file_of_a_multi_file_pull_request(tmp
     mode, files = run_action(tmp_path, change)
     assert "mode=some" in mode
     assert files == ["tests/test_core.py", "tests/test_prompt.py", "tests/test_service.py"]
+
+
+def test_imports_inside_nested_statements_reach_their_callers(tmp_path):
+    root = repo(tmp_path, {
+        "app/core.py": "def read(): return 1\n",
+        "app/service.py": (
+            "def run(value):\n"
+            "    match value:\n"
+            "        case True:\n"
+            "            try:\n"
+            "                return int(value)\n"
+            "            except ValueError:\n"
+            "                from app.core import read\n"
+            "                return read()\n"
+        ),
+        "tests/test_service.py": "from app.service import run\n",
+    })
+    assert chosen(root, "app/core.py") == ["tests/test_service.py"]
+
+
+def test_removing_a_module_selects_relative_importers_in_package_initializers(tmp_path):
+    root = repo(tmp_path, {
+        "app/__init__.py": "from .core import read\n",
+        "tests/test_app.py": "from app import read\n",
+    })
+    assert chosen(root, "app/core.py") == ["tests/test_app.py"]
