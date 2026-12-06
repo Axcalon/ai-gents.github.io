@@ -1938,3 +1938,31 @@ def test_a_push_to_main_reviews_every_pr_now_in_conflict_at_once(monkeypatch, gi
     # 2 merges cleanly (its CI reviews it); 4's mergeability never settled and is left to the hourly sweep
     assert [call["payload"]["inputs"]["pr"] for call in github.calls if call["payload"]] == ["1", "3"]
     assert "Started a review for conflicting PR #3." in github_env.read_text()
+
+
+# ---------------------------------------------------------------- author allowlist (public repositories)
+
+
+def test_a_public_repository_reviews_only_its_listed_authors(monkeypatch, github_env, tmp_path, pull_request, status):
+    monkeypatch.setenv("REVIEW_AUTHORS", " CarlosPolop ,other")
+    monkeypatch.setattr(review, "pr_state", lambda *_: (pull_request, status))
+    pull_request["user"]["login"] = "stranger"
+    saved = review.snapshot("org/repo", "1")
+    assert "evidence" not in saved and "listed authors" in saved["reason"]
+
+    old = "2020-01-01T00:00:00Z"
+    github = FakeGitHub({
+        "org/a/actions/workflows/pr-review.yml": {"id": 77}, "/comments?": [], "org/a/pulls/": {"comments": 0},
+        "org/a/pulls": [{"number": n, "draft": False, "updated_at": old, "user": {"login": login},
+                         "head": {"sha": f"{n}" * 40}, "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+                        for n, login in ((1, "stranger"), (2, "carlospolop"))],
+        "status=": {"workflow_runs": []}, "dispatches": {},
+    })
+    monkeypatch.setattr(review, "gh", github)
+    review.sweep("app-token", "org/a")
+    assert [call["payload"]["inputs"]["pr"] for call in github.calls if call["payload"]] == ["2"]
+
+
+def test_without_an_allowlist_every_author_is_reviewed(monkeypatch):
+    monkeypatch.delenv("REVIEW_AUTHORS", raising=False)
+    assert review.allowed_author({"user": {"login": "anyone"}})
