@@ -5,9 +5,10 @@ run-name: Final quality review ${{ inputs.pr || github.event.pull_request.number
 # Runs when the PR changes and again when its checks finish; an hourly sweep restarts idle reviews.
 on:
   pull_request_target:
-    # New commits are reviewed when their CI completes (workflow_run), never on the push itself,
-    # so every check of the push is registered before the review reads them.
-    types: [reopened, ready_for_review, edited]
+    # New commits are reviewed when their CI completes (workflow_run), so every check of the push is
+    # registered before the review reads them. GitHub runs no CI on a PR that conflicts with main, so
+    # on opened/synchronize the review runs at once only for such a PR.
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   workflow_run:
     workflows: [PR validation]
     types: [completed]
@@ -38,9 +39,11 @@ concurrency:
 jobs:
   review:
     # Fork runs carry no PR number to serialize on; their PRs are reviewed by the hourly sweep.
+    # This repository is public: only carlospolop's PRs are reviewed (also enforced by `authors`).
     if: >-
-      github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request'
-      && github.event.workflow_run.head_repository.full_name == github.repository)
+      (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_repository.full_name == github.repository))
+      && (github.event_name != 'pull_request_target' || github.event.pull_request.user.login == 'carlospolop')
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -61,6 +64,7 @@ jobs:
         id: review
         with:
           phase: review
+          authors: carlospolop
           trusted-head: ${{ inputs.trusted_head || '' }}
           pr: ${{ inputs.pr || github.event.pull_request.number }}
           github-token: ${{ github.token }}

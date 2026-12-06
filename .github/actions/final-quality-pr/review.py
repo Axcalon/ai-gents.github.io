@@ -463,6 +463,12 @@ def event_head():
     return (json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()).get("workflow_run") or {}).get("head_sha")
 
 
+def allowed_author(pr):
+    """REVIEW_AUTHORS (comma-separated logins) limits the review to those authors, e.g. on a public repository."""
+    authors = {login.strip().lower() for login in os.environ.get("REVIEW_AUTHORS", "").split(",") if login.strip()}
+    return not authors or ((pr.get("user") or {}).get("login") or "").lower() in authors
+
+
 def push_event():
     """True for a PR opened or pushed: its CI starts the review unless the PR conflicts with main, which gets no CI."""
     if os.environ.get("GITHUB_EVENT_NAME") != "pull_request_target":
@@ -505,6 +511,8 @@ def snapshot(repo, number):
             return {"reason": "The PR is already closed."}
         if pr["base"]["ref"] != pr["base"]["repo"]["default_branch"]:
             return {"reason": "The PR does not target the default branch."}
+        if not allowed_author(pr):
+            return {"reason": "This repository reviews only PRs by its listed authors."}
         if event_head() not in (None, pr["head"]["sha"]):
             return {"reason": "This CI run is for an older head; the new head's own CI starts its review."}
         waiting = ((["mergeability"] if status["mergeable"] == "UNKNOWN" else [])
@@ -1304,7 +1312,7 @@ def sweep_repository(repo, token, log=False, conflicts=False):
     started, errors = 0, []
     pulls = listing(f"repos/{repo}/pulls?state=open", token)
     default = pulls[0]["base"]["repo"]["default_branch"] if pulls else ""
-    idle = [row for row in pulls if row["base"]["ref"] == default
+    idle = [row for row in pulls if row["base"]["ref"] == default and allowed_author(row)
             and (conflicts or iso_age(row["updated_at"]) > SWEEP_IDLE_SECONDS)]
     if conflicts:
         try:

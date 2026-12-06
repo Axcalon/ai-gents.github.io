@@ -3,7 +3,10 @@ name: Final quality sweep
 # Hourly safety net: starts a Final quality review for every ready PR of this repository
 # that has been idle with no review queued or running. Every reviewed repository runs its own
 # copy, so a PR is never dispatched twice and each log can name its PRs.
+# On a push to main it reviews at once every PR that now conflicts with main (such PRs get no CI).
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -12,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: final-quality-sweep
+  group: final-quality-sweep-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
@@ -30,6 +33,8 @@ jobs:
         with:
           phase: sweep
           sweep-scope: repository
+          sweep-conflicts: ${{ github.event_name == 'push' }}
+          authors: carlospolop
           github-token: ${{ github.token }}
           app-client-id: ${{ vars.FINAL_QUALITY_PR_CLIENT_ID }}
           app-private-key: ${{ secrets.FINAL_QUALITY_PR_APP_KEY }}
