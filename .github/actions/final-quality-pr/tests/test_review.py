@@ -1714,7 +1714,8 @@ def test_a_sandboxed_command_cannot_read_the_reviewers_secrets(tmp_path, monkeyp
     output = result.stdout + result.stderr
 
     assert "env-secret" not in output and "runner-file-secret" not in output and "tmp-file-secret" not in output
-    assert "pr-sandbox" in output and "SUDO-WORKS" not in output and "net:200" in output
+    # Any HTTP answer proves the network is reachable; unauthenticated api.github.com calls are often rate limited (403).
+    assert "pr-sandbox" in output and "SUDO-WORKS" not in output and re.search(r"net:[1-5]\d\d", output)
 
 
 def test_sweep_reads_held_repairs_without_the_issues_permission_and_isolates_pr_errors(monkeypatch, github_env):
