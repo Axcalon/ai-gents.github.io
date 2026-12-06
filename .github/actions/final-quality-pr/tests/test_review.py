@@ -60,6 +60,13 @@ def writers(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_event(monkeypatch):
+    """No GitHub event unless a test sets one; CI's own event must not leak in."""
+    for name in ("GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def never_closed(monkeypatch):
     """The reviewer has not closed the PR before, unless a test says so."""
     monkeypatch.setattr(review, "earlier_closes", lambda _repo, _number: [])
@@ -1860,3 +1867,74 @@ def test_a_binary_conflict_keeps_the_prs_version_and_does_not_block_the_merge(tm
 
     assert conflicts == ["logo.png"] and "binary" in notes
     assert review.precheck_repair(tree, [], conflicts) == {}
+
+
+# ---------------------------------------------------------------- conflicting PRs get no CI
+
+
+def opened(monkeypatch, tmp_path, action):
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"action": action}))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request_target")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+
+
+@pytest.mark.parametrize("action", ["opened", "synchronize"])
+def test_a_pr_opened_or_pushed_in_conflict_with_main_is_reviewed_without_waiting_for_ci(
+        monkeypatch, tmp_path, pull_request, status, action):
+    opened(monkeypatch, tmp_path, action)
+    status["checks"] = []  # GitHub starts no pull_request CI on a conflicting PR
+    status["mergeable"] = "CONFLICTING"
+    monkeypatch.setattr(review, "CHECK_WAIT", 0)
+    monkeypatch.setattr(review, "pr_state", lambda *_: (pull_request, status))
+    monkeypatch.setattr(review, "rerun_flaky", lambda *_: [])
+    reached = Mock(return_value=True)
+    monkeypatch.setattr(review, "awaiting_author", reached)
+
+    review.snapshot("org/repo", "1")
+
+    assert reached.called  # got past the no-check gate into the review itself
+
+
+def test_a_pr_opened_without_conflict_leaves_its_review_to_its_ci(monkeypatch, tmp_path, pull_request, status):
+    opened(monkeypatch, tmp_path, "opened")
+    status["checks"].append(check("tests", "IN_PROGRESS", done=False))
+    monkeypatch.setattr(review, "CHECK_WAIT", 60)
+    states = iter(["UNKNOWN", "MERGEABLE"])
+    monkeypatch.setattr(review, "pr_state", lambda *_: (pull_request, dict(status, mergeable=next(states))))
+    monkeypatch.setattr(review.time, "sleep", lambda _s: None)
+
+    saved = review.snapshot("org/repo", "1")
+
+    assert "evidence" not in saved and "when its CI completes" in saved["reason"]
+
+
+def test_a_push_to_main_reviews_every_pr_now_in_conflict_at_once(monkeypatch, github_env, tmp_path):
+    fresh = "2999-01-01T00:00:00Z"  # updated moments ago: not idle, so the hourly sweep would skip them
+    mergeable = {"1": [False], "2": [True], "3": [None, False], "4": [None] * 6}
+    monkeypatch.setattr(review.time, "sleep", lambda _s: None)
+
+    def answer(*args):
+        number = args[-1].rsplit("/", 1)[1]
+        return {"mergeable": mergeable[number].pop(0), "comments": 0}
+    github = FakeGitHub({
+        "org/a/actions/workflows/pr-review.yml": {"id": 77},
+        "/comments?": [],
+        "org/a/pulls?": [{"number": n, "draft": False, "updated_at": fresh, "head": {"sha": f"{n}" * 40},
+                          "base": {"ref": "main", "repo": {"default_branch": "main"}}} for n in (1, 2, 3, 4)],
+        "org/a/pulls/": answer,
+        "status=": {"workflow_runs": []},
+        "dispatches": {},
+    })
+    monkeypatch.setattr(review, "gh", github)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "org/a")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("SWEEP_SCOPE", "repository")
+    monkeypatch.setenv("SWEEP_CONFLICTS", "true")
+    monkeypatch.setattr(review.sys, "argv", ["review.py", "sweep"])
+
+    review.main()
+
+    # 2 merges cleanly (its CI reviews it); 4's mergeability never settled and is left to the hourly sweep
+    assert [call["payload"]["inputs"]["pr"] for call in github.calls if call["payload"]] == ["1", "3"]
+    assert "Started a review for conflicting PR #3." in github_env.read_text()
