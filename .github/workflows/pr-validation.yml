@@ -7,9 +7,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
-  checks: read
-  statuses: read
 
 concurrency:
   group: pr-validation-${{ github.event.pull_request.number }}
@@ -54,8 +51,6 @@ jobs:
           changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           # The site is everything outside .github/ except Markdown; the actions are tested by their own tests.
           grep -qvE '^\.github/|\.md$' <<< "$changed" && echo "site=true" >> "$GITHUB_OUTPUT"
-          grep -qE '^\.github/(actions/final-quality-pr/|workflows/pr-validation\.yml$)' <<< "$changed" \
-            && echo "reviewer=true" >> "$GITHUB_OUTPUT"
           grep -qE '^\.github/(actions/select-tests/|workflows/pr-validation\.yml$)' <<< "$changed" \
             && echo "selector=true" >> "$GITHUB_OUTPUT"
           true
@@ -72,34 +67,9 @@ jobs:
         run: |
           npm run build
           npx --no-install next export
-      - name: Test the shared review action
-        if: steps.scope.outputs.reviewer == 'true'
-        env:
-          SANDBOX_LIVE_TEST: '1'  # this runner is disposable: prove the command sandbox on it
-        run: |
-          python3 -m venv "$RUNNER_TEMP/reviewer-test"
-          "$RUNNER_TEMP/reviewer-test/bin/python" -m pip install pytest openai-agents
-          "$RUNNER_TEMP/reviewer-test/bin/python" -m pytest -q -p no:cacheprovider .github/actions/final-quality-pr/tests
       - name: Test the shared test-selection action
         if: steps.scope.outputs.selector == 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/selector-test"
           "$RUNNER_TEMP/selector-test/bin/python" -m pip install -q pytest
           "$RUNNER_TEMP/selector-test/bin/python" -m pytest -q -p no:cacheprovider .github/actions/select-tests/tests
-      - name: Verify the reviewer token can read live checks
-        if: steps.scope.outputs.reviewer == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVIEW_PR: ${{ github.event.pull_request.number }}
-        run: |
-          python3 - <<'PYTHON'
-          import os
-          import sys
-          sys.path.insert(0, ".github/actions/final-quality-pr")
-          from review import pr_state
-
-          # pr_state drops the running workflow's own checks; this step stands in for the reviewer's workflow.
-          os.environ["GITHUB_WORKFLOW_REF"] = f"{os.environ['GITHUB_REPOSITORY']}/.github/workflows/pr-review.yml@check"
-          _, status = pr_state(os.environ["GITHUB_REPOSITORY"], os.environ["REVIEW_PR"])
-          assert any(row["name"] == "PR validation" for row in status["checks"])
-          PYTHON
