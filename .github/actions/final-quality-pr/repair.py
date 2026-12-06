@@ -42,9 +42,9 @@ def editable_path(path):
     )
 
 
-def collect_edits(raw):
-    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_EDITS:
-        raise ValueError(f"A repair needs one to {MAX_EDITS} edits.")
+def collect_edits(raw, minimum=1):
+    if not isinstance(raw, list) or not minimum <= len(raw) <= MAX_EDITS:
+        raise ValueError(f"A repair needs {'one' if minimum else 'zero'} to {MAX_EDITS} edits.")
     for edit in raw:
         if (not isinstance(edit, dict) or edit.keys() != {"path", "before", "after"}
                 or not all(isinstance(value, str) for value in edit.values())

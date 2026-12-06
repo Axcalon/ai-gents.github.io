@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -40,6 +41,8 @@ SANDBOX_ROOT = "/srv/pr-sandbox"
 DECISION_ATTEMPTS = 2
 RATE_LIMIT_MAX_WAIT = 150  # three waits still fit the 10-minute publish job
 MAX_UNAPPLIED_REPAIR = 30_000  # proposed edits quoted in the comment when a repair cannot be committed
+MAX_MERGE_NOTES = 4_000  # Git's notes about the conflicts with main shown to the model
+CONFLICT_MARKER = re.compile(r"^(<<<<<<<|>>>>>>>)( |$)", re.M)
 CACHE_BREAKPOINT = "<!-- CHACK_PROMPT_CACHE_BREAKPOINT -->"
 ACTIONS = ("merge", "repair", "close")
 READY_FOR_REVIEW_MUTATION = ("mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) "
@@ -104,6 +107,8 @@ def refused_for_good(output):
     if transient(output) or re.search(r"retry|something went wrong|temporar|internal|unavailable|timeout", output, re.I):
         return False
     if re.search(r"HTTP (400|404|409|413|422)\b", output):
+        return True
+    if re.search(r"\bGH0(06|13)\b|hook declined", output):  # a git push refused by a branch rule
         return True
     # A GraphQL error is final only when it names a validation failure of this commit.
     return bool(re.search(r"^GraphQL: .*(UNPROCESSABLE|NOT_FOUND|too large|exceeds|invalid|not a valid|does not exist"
@@ -406,11 +411,29 @@ def decision_rules(pr, status, repo, number, head_commit_message, trusted=None):
         # A repair is an App-authored commit; an untrusted author must not steer one.
         blocked["repair"] = ("the author has no write access; a maintainer can start a review "
                              "from the Actions tab to allow repairing")
-    elif head_commit_message.splitlines()[:1] == [repair_marker(number)]:
+    elif (head_commit_message.splitlines()[:1] == [repair_marker(number)]
+          and status["mergeable"] != "CONFLICTING"):
+        # A conflict with main is still resolved on a repaired head: it needs main to move, so it cannot loop.
         blocked["repair"] = "the head commit is already a repair by this reviewer"
-    elif status["mergeable"] == "CONFLICTING":
-        blocked["repair"] = "the branch conflicts with main; the author must rebase"
     return blocked
+
+
+def merge_main(head, main, base):
+    """Main merged into the PR head the way Git merges them: the merged tree (a conflicted file keeps its
+    markers), the conflicted paths, and Git's notes on each conflict."""
+    command = ["git", "merge-tree", "--write-tree", f"--merge-base={base}", head, main]
+    result = subprocess.run(command[:3] + ["-z", "--name-only", "--no-messages"] + command[3:],
+                            capture_output=True, timeout=120)
+    if result.returncode not in (0, 1):  # 1 means the merge has conflicts
+        raise RuntimeError(f"git merge-tree failed: {result.stderr.decode(errors='replace')[-300:]}")
+    tree, *paths = [part.decode() for part in result.stdout.split(b"\0") if part]
+    notes = ""
+    if paths:
+        text = subprocess.run(command, capture_output=True, timeout=120).stdout.decode(errors="replace")
+        notes = text.partition("\n\n")[2].strip()[:MAX_MERGE_NOTES]
+    if not SHA.fullmatch(tree):
+        raise RuntimeError("git merge-tree returned no tree")
+    return tree, paths, notes
 
 
 def newest(path, total, count=10, token=None):
@@ -502,6 +525,10 @@ def snapshot(repo, number):
     commits = gh("api", f"{api}/commits?per_page=100")
     related = gh("api", f"repos/{repo}/pulls?state=open&per_page=30")
     blocked = decision_rules(pr, status, repo, number, git("log", "-1", "--format=%B", head), context["trusted"])
+    merge = None
+    if status["mergeable"] == "CONFLICTING" and "repair" not in blocked:
+        tree, conflicts, notes = merge_main(head, main, merge_base)
+        merge = {"tree": tree, "conflicts": conflicts, "notes": notes, "main": main, "base": merge_base}
     evidence = {
         "pr": f"https://github.com/{repo}/pull/{number}",
         "title": pr["title"][:300],
@@ -524,16 +551,18 @@ def snapshot(repo, number):
         "other_open_prs": [f"#{row['number']} {row['title'][:200]}" for row in related
                            if row["number"] != int(number)],
     }
+    if merge:
+        evidence["merge_conflicts"] = {"files": merge["conflicts"][:MAX_MAIN_FILES], "git_notes": merge["notes"]}
     # Keep PR text intact as JSON data without giving it native prompt delimiters.
     return {"head": head, "base": merge_base, "main": main, "state": fingerprint(repo, pr, status, context), "blocked": blocked,
-            "trusted": context["trusted"], "author": (pr.get("user") or {}).get("login", ""),
+            "trusted": context["trusted"], "author": (pr.get("user") or {}).get("login", ""), "merge": merge,
             "evidence": compact(evidence).replace("<", "\\u003c")}
 
 
 # ---------------------------------------------------------------- decision
 
 
-def validate_decision(decision, blocked=None):
+def validate_decision(decision, blocked=None, merging=False):
     if (not isinstance(decision, dict) or not {"action", "reason"} <= decision.keys() <= {"action", "reason", "edits"}
             or decision["action"] not in ACTIONS or not isinstance(decision["reason"], str)
             or not decision["reason"].strip()):
@@ -543,7 +572,8 @@ def validate_decision(decision, blocked=None):
         raise ValueError(f"{action} is not allowed: {blocked[action]}.")
     validated = {"action": action, "reason": " ".join(decision["reason"].split())[:MAX_REASON]}
     if action == "repair":
-        validated["edits"] = collect_edits(decision.get("edits"))
+        # Main can merge without a textual conflict even when GitHub calls the branch conflicting.
+        validated["edits"] = collect_edits(decision.get("edits"), minimum=0 if merging else 1)
     elif decision.get("edits", []) != []:
         raise ValueError("Only a repair may contain edits.")
     return validated
@@ -577,21 +607,24 @@ def page(lines, first_line, count, unit):
     return f"{b''.join(out).decode(errors='replace')}\n[{unit} {first_line}-{end} of {len(lines)}{more}]"
 
 
-def repository_tools(head, base, main=None):
-    """Bounded, read-only Git access to the reviewed head, its merge base and the current main tip."""
+def repository_tools(head, base, main=None, merge=None):
+    """Bounded, read-only Git access to the reviewed head, its merge base, the current main tip and,
+    for a branch that conflicts with main, main merged into the head."""
     from agents import function_tool
 
     revisions = {"head": head, "base": base, "main": main or base}
+    if merge:
+        revisions["merge"] = merge
 
     def limited(output):
         text = output[:MAX_SOURCE_BYTES].decode(errors="replace")
         return text + ("\n[byte limit reached]" if len(output) > MAX_SOURCE_BYTES else "")
 
     def read_file(path: str, revision: str = "head", first_line: int = 1) -> str:
-        """Read up to 150 numbered lines of a file at the PR head ("head"), where the PR branched from main ("base"), or current main ("main")."""
+        """Read up to 150 numbered lines of a file at the PR head ("head"), where the PR branched from main ("base"), current main ("main"), or main merged into the head with conflict markers ("merge", only when the branch conflicts)."""
         clean = safe_path(path)
         if clean is None or revision not in revisions or not 1 <= first_line <= 200_000:
-            return "Supply a relative path, revision head, base or main, and a positive line."
+            return f"Supply a relative path, revision {', '.join(revisions)}, and a positive line."
         try:
             contents = git("show", f"{revisions[revision]}:{clean}", binary=True, timeout=20)
         except (subprocess.SubprocessError, OSError):
@@ -601,10 +634,10 @@ def repository_tools(head, base, main=None):
         return page(contents.splitlines(keepends=True), first_line, 150, "lines")
 
     def search(text: str, path: str = ".", revision: str = "head") -> str:
-        """Find a fixed string in files under a path at the PR head, base or main; returns up to 5 matching lines per file."""
+        """Find a fixed string in files under a path at the PR head, base, main or merge; returns up to 5 matching lines per file."""
         clean = safe_path(path)
         if clean is None or revision not in revisions or not 0 < len(text) <= 200:
-            return "Supply 1-200 characters of text, a relative path, and revision head, base or main."
+            return f"Supply 1-200 characters of text, a relative path, and revision {', '.join(revisions)}."
         args = ["git", "grep", "-I", "-n", "-F", "-m", "5", "-e", text, revisions[revision], "--", f":(literal){clean}"]
         with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
             output = process.stdout.read(MAX_SOURCE_BYTES + 1)
@@ -682,7 +715,8 @@ def sandbox_command(user, command):
 
 
 def command_tools(head, user):
-    """`run_command` in a scratch copy of the PR head, run by an unprivileged user that holds no secret."""
+    """`run_command` in a scratch copy of `head` (the PR head, or its merge with main when the branch conflicts),
+    run by an unprivileged user that holds no secret."""
     from agents import function_tool
 
     state = {"ready": False, "left": COMMAND_BUDGET_SECONDS}
@@ -698,7 +732,7 @@ def command_tools(head, user):
         state["ready"] = True
 
     def run_command(command: str) -> str:
-        """Run a bash command in a scratch Git checkout of the PR head (network on, no secrets), for example to install dependencies, run tests or reproduce a defect; files you change persist between calls but are never committed. Returns the exit code and the end of the output."""
+        """Run a bash command in a scratch Git checkout of the PR head, or of revision merge when the branch conflicts with main (network on, no secrets), for example to install dependencies, run tests or reproduce a defect; files you change persist between calls but are never committed. Returns the exit code and the end of the output."""
         if not 0 < len(command) <= 4_000:
             return "Supply a command of 1-4000 characters."
         limit = int(min(COMMAND_SECONDS, state["left"]))
@@ -776,9 +810,12 @@ def organization_tools(repo, token):
     return [function_tool(org_read_file), function_tool(org_pull_requests)]
 
 
-def precheck_repair(head, edits):
+def precheck_repair(head, edits, conflicts=()):
     """Apply the proposed edits to the head files locally, with the limits GitHub's commit path has,
-    so an edit that could not be committed is redecided instead of reaching publication."""
+    so an edit that could not be committed is redecided instead of reaching publication.
+
+    For a merge with main, `head` is the merged tree and every conflicted file must be left without markers.
+    Returns the edited files."""
     def load(path):
         try:
             entry = git("ls-tree", "-l", head, "--", path, timeout=20).strip()
@@ -795,7 +832,12 @@ def precheck_repair(head, edits):
             return git("show", f"{head}:{path}", binary=True, timeout=20).decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ValueError(f"{path} is not UTF-8 text; a repair cannot edit it.") from exc
-    apply_edits(edits, load)
+    files = apply_edits(edits, load)
+    unresolved = [path for path in conflicts if CONFLICT_MARKER.search(files[path] if path in files else load(path) or "")]
+    if unresolved:
+        raise ValueError("The merge with main still has conflict markers in " + ", ".join(unresolved[:10])
+                         + "; resolve every conflicted file at revision merge.")
+    return files
 
 
 def system_prompt(names):
@@ -844,9 +886,10 @@ def review_tools(saved):
     scoped = bool(saved.get("trusted") and os.environ.get("ORG_READ_REPOS"))
     if scoped and not org_token:
         raise RuntimeError("No read token for the owner's other repositories; refusing to decide without them.")
-    tools = repository_tools(saved["head"], saved["base"], saved.get("main"))
+    merge = (saved.get("merge") or {}).get("tree")
+    tools = repository_tools(saved["head"], saved["base"], saved.get("main"), merge)
     if os.environ.get("REVIEW_SANDBOX_USER"):
-        tools += command_tools(saved["head"], os.environ["REVIEW_SANDBOX_USER"])
+        tools += command_tools(merge or saved["head"], os.environ["REVIEW_SANDBOX_USER"])
     if scoped:
         tools += organization_tools(os.environ["GITHUB_REPOSITORY"], org_token)
     return tools
@@ -855,14 +898,18 @@ def review_tools(saved):
 def decide(saved, model=run_model):
     text = f"{CACHE_BREAKPOINT}\nReview this pull request.\n{saved['evidence']}"
     tools = review_tools(saved) if model is run_model else []
+    merge = saved.get("merge")
     problem = ""
     for attempt in range(DECISION_ATTEMPTS):
         prompt = text if not problem else (
             f"{text}\n\nYour previous answer was rejected: {problem} Decide again within allowed_actions.")
         try:
-            decision = validate_decision(model(prompt, tools, attempt), saved["blocked"])
+            decision = validate_decision(model(prompt, tools, attempt), saved["blocked"], merging=bool(merge))
             if decision["action"] == "repair":
-                precheck_repair(saved["head"], decision["edits"])
+                if merge:
+                    precheck_repair(merge["tree"], decision["edits"], merge["conflicts"])
+                else:
+                    precheck_repair(saved["head"], decision["edits"])
             return decision
         except (ValueError, json.JSONDecodeError) as exc:
             problem = str(exc)[:500]
@@ -979,8 +1026,50 @@ def post_unapplied_repair(repo, pr, reason, edits, cause, token):
     return True
 
 
+def commit_merge_repair(repo, number, pr, merge, edits, reason, token):
+    """Main merged into the PR head, conflicts resolved by the edits, pushed as one merge commit.
+
+    GitHub's commit API cannot create a merge commit, so it is built in a scratch repository and pushed.
+    The push only fast-forwards the reviewed head: a branch that moved meanwhile refuses it."""
+    head = pr["head"]["sha"]
+    head_repo = pr["head"]["repo"]
+    if not head_repo or head_repo["full_name"] != repo or pr["head"]["ref"] == pr["base"]["ref"]:
+        raise ValueError("only branches of this repository can be repaired")
+    if not all(SHA.fullmatch(merge.get(key) or "") for key in ("main", "base")):
+        raise ValueError("Invalid revision")
+    work = Path(os.environ["RUNNER_TEMP"]) / "pr-review-merge"
+    shutil.rmtree(work, ignore_errors=True)
+    subprocess.run(["git", "init", "--quiet", str(work)], check=True, timeout=30)
+    os.chdir(work)
+    fetch_revisions(repo, head, merge["main"], merge["base"])
+    tree, conflicts, _notes = merge_main(head, merge["main"], merge["base"])
+    files = precheck_repair(tree, collect_edits(edits, minimum=0), conflicts)
+    app = os.environ.get("REVIEWER_APP") or "final-quality-review"
+    env = dict(os.environ, GIT_INDEX_FILE=str(work / "repair-index"), GIT_AUTHOR_NAME=f"{app}[bot]",
+               GIT_AUTHOR_EMAIL=f"{app}[bot]@users.noreply.github.com", GIT_COMMITTER_NAME=f"{app}[bot]",
+               GIT_COMMITTER_EMAIL=f"{app}[bot]@users.noreply.github.com")
+
+    def run(*args, text=None):
+        return subprocess.run(["git", *args], input=text, capture_output=True, check=True, timeout=120,
+                              env=env, encoding="utf-8").stdout.strip()
+
+    run("read-tree", tree)
+    for path, text in files.items():
+        mode = (run("ls-tree", tree, "--", path).split() or ["100644"])[0]
+        run("update-index", "--add", "--cacheinfo", f"{mode},{run('hash-object', '-w', '--stdin', text=text)},{path}")
+    commit = run("commit-tree", run("write-tree"), "-p", head, "-p", merge["main"],
+                 "-m", repair_marker(number), "-m", reason)
+    header = "AUTHORIZATION: basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    pushed = subprocess.run(["git", "-c", f"http.https://github.com/.extraheader={header}", "push", "--quiet",
+                             f"https://github.com/{repo}.git", f"{commit}:refs/heads/{pr['head']['ref']}"],
+                            capture_output=True, text=True, timeout=300)
+    if pushed.returncode:
+        raise GitHubError("git push of the merge with main failed", pushed.stdout + pushed.stderr)
+    return {"oid": commit}
+
+
 def publish(repo, number, entry, apply):
-    decision = validate_decision(entry["decision"])
+    decision = validate_decision(entry["decision"], merging=bool(entry.get("merge")))
     action, reason = decision["action"], decision["reason"]
     summary(f"PR #{number}: {action}. {reason}")
     if not apply:
@@ -1009,14 +1098,17 @@ def publish(repo, number, entry, apply):
             return
     elif action == "repair":
         try:
-            commit = commit_repair(gh, repo, number, pr, decision["edits"], reason, token)
+            if entry.get("merge"):
+                commit = commit_merge_repair(repo, number, pr, entry["merge"], decision["edits"], reason, token)
+            else:
+                commit = commit_repair(gh, repo, number, pr, decision["edits"], reason, token)
         except (ValueError, GitHubError, GraphQLRejected) as exc:
-            if isinstance(exc, (GitHubError, GraphQLRejected)) and not refused_for_good(exc.output):
-                raise  # only a final rejection is explained; anything else fails so a later review retries
             current = gh("api", api)
-            if current["head"]["sha"] != entry["head"]:
+            if current["head"]["sha"] != entry["head"]:  # a push won the race (a merge push is refused then)
                 summary("Nothing applied: new commits arrived during the review; they get their own review.")
                 return
+            if isinstance(exc, (GitHubError, GraphQLRejected)) and not refused_for_good(exc.output):
+                raise  # only a final rejection is explained; anything else fails so a later review retries
             # The verdict stands even when GitHub cannot take the edits (file too large, not a regular
             # file, a fork branch): leave it on the PR for its author instead of failing the run.
             cause = " ".join(str(exc).split())[:500]
@@ -1197,8 +1289,9 @@ def main():
         return
     if mode == "review":
         saved = json.loads(state_file.read_text())
-        action_output("decision", compact({"head": saved["head"], "state": saved["state"],
-                                           "decision": decide(saved)}))
+        merge = saved.get("merge")
+        action_output("decision", compact({"head": saved["head"], "state": saved["state"], "decision": decide(saved),
+                                           **({"merge": {"main": merge["main"], "base": merge["base"]}} if merge else {})}))
         return
     number = resolve_pr(repo) if mode == "snapshot" else os.environ.get("REVIEW_PR", "")
     if mode == "snapshot" and not number:
