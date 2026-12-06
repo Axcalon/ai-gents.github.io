@@ -4,7 +4,8 @@ Reads the changed paths (old and new names, NUL- or newline-separated) on stdin.
 A test file is selected when it changed, when it imports a changed module or any
 module that transitively imports one, or when it, or a module it directly
 imports, names a changed data file (by repository path, file name, or a glob
-string literal that matches it); package data also reaches the tests that
+string literal that matches it, which for a Python module counts only in a
+test file that walks the sources); package data also reaches the tests that
 import a module of its package. Prints ALL when a path matches the run-all
 pattern (dependencies, test configuration, CI). Prints nothing when no test can
 be affected.
@@ -104,9 +105,8 @@ def select(root: Path, changed: list[str], test_roots: list[str], run_all: str) 
                 and PurePosixPath(path).name.startswith("test_"))
 
     python_changed = any(path.endswith(".py") for path in changed)
-    globs = {path: GLOB.findall(source) for path, source in sources.items()} if any(
-        not path.endswith(".py") for path in changed
-    ) else {}
+    data_changed = any(not path.endswith(".py") for path in changed)
+    globs = {path: GLOB.findall(source) for path, source in sources.items() if data_changed or is_test(path)}
 
     # Python changes propagate through every importer. Data changes only reach
     # their immediate test importers, so parse just test files for a data-only diff.
@@ -140,6 +140,8 @@ def select(root: Path, changed: list[str], test_roots: list[str], run_all: str) 
                 seeds.add(path)
             else:
                 removed_modules |= suffixes(dotted(path))  # deleted or renamed away: its importers break
+            # A test walking the source tree (``rglob("*.py")``) reads every module without importing it.
+            data_readers |= {p for p in globs if p != path and is_test(p) and names_file(sources[p], globs[p], path, True)}
         else:
             # A test globbing an extension (``*.tf``) checks every such file; a module doing so is a generic walker.
             readers = {p for p, source in sources.items() if names_file(source, globs[p], path, is_test(p))}
