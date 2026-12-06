@@ -463,6 +463,14 @@ def event_head():
     return (json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()).get("workflow_run") or {}).get("head_sha")
 
 
+def push_event():
+    """True for a PR opened or pushed: its CI starts the review unless the PR conflicts with main, which gets no CI."""
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request_target":
+        return False
+    path = os.environ.get("GITHUB_EVENT_PATH")
+    return bool(path) and json.loads(Path(path).read_text()).get("action") in {"opened", "synchronize"}
+
+
 def closed_marker(head):
     return f"<!-- final-quality-closed {head} -->"
 
@@ -490,6 +498,7 @@ def reclose(closes, head):
 
 def snapshot(repo, number):
     deadline = time.monotonic() + CHECK_WAIT
+    pushed = push_event()
     while True:
         pr, status = pr_state(repo, number)
         if pr["state"] != "open":
@@ -498,11 +507,14 @@ def snapshot(repo, number):
             return {"reason": "The PR does not target the default branch."}
         if event_head() not in (None, pr["head"]["sha"]):
             return {"reason": "This CI run is for an older head; the new head's own CI starts its review."}
-        waiting = (pending_checks(status) or (["mergeability"] if status["mergeable"] == "UNKNOWN" else [])
+        waiting = ((["mergeability"] if status["mergeable"] == "UNKNOWN" else [])
+                   if pushed else pending_checks(status) or (["mergeability"] if status["mergeable"] == "UNKNOWN" else [])
                    or ([] if status["checks"] else ["the first check"]))
         if not waiting or time.monotonic() >= deadline:
             break
         time.sleep(20)
+    if pushed and status["mergeable"] != "CONFLICTING":
+        return {"reason": "The review of this head starts when its CI completes."}
     closes = earlier_closes(repo, number)
     reason = reclose(closes, pr["head"]["sha"])
     if reason:
@@ -511,8 +523,10 @@ def snapshot(repo, number):
         return {"reason": "Waiting for checks: " + ", ".join(pending_checks(status))
                 + ". The review starts again when they complete."}
     # A fresh push can reach the reviewer before CI registers; only a dispatched review
-    # (hourly sweep or maintainer) judges a head on which no check ever started.
-    if not status["checks"] and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+    # (hourly sweep or maintainer) judges a head on which no check ever started. GitHub runs no
+    # pull_request CI on a PR that conflicts with main, so such a PR is judged without checks.
+    if (not status["checks"] and status["mergeable"] != "CONFLICTING"
+            and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"):
         return {"reason": "No check has started on this head yet. The review starts again when checks "
                           "complete or at the hourly sweep."}
     rerun = rerun_flaky(repo, status)
@@ -1219,6 +1233,7 @@ def publish(repo, number, entry, apply):
 # ---------------------------------------------------------------- sweep
 
 SWEEP_IDLE_SECONDS = 40 * 60
+MERGEABILITY_POLLS = 6
 STALE_RUN_SECONDS = 2 * 3600  # longer than the review (50 min) and publish (10 min) job timeouts
 
 
@@ -1234,11 +1249,13 @@ def listing(path, token, key=None, pages=30):
     return rows
 
 
-def sweep(token, repository=""):
+def sweep(token, repository="", conflicts=False):
     """Start a review for every open, ready PR that has been idle without a decision.
 
     With `repository`, only that repository is swept (each repository's own hourly workflow)
-    and its PR numbers and errors are logged, since the log is that repository's own."""
+    and its PR numbers and errors are logged, since the log is that repository's own.
+    With `conflicts` (a push to main), every PR that now conflicts with main is reviewed at once
+    instead: it gets no CI, so nothing else would start its review."""
     repos = [repository] if repository else []
     page = 1
     while not repository:
@@ -1250,7 +1267,7 @@ def sweep(token, repository=""):
     started, failed = 0, 0
     for repo in repos:
         try:
-            count, errors = sweep_repository(repo, token, log=bool(repository))
+            count, errors = sweep_repository(repo, token, log=bool(repository), conflicts=conflicts)
         except GitHubError as exc:
             count, errors = 0, [exc]
         # One unreadable repository or PR must not hide the others; the run still fails so it is seen and retried.
@@ -1265,8 +1282,19 @@ def sweep(token, repository=""):
         raise RuntimeError(f"{failed} repositories could not be swept.")
 
 
-def sweep_repository(repo, token, log=False):
-    """Dispatch reviews for one repository's idle PRs; returns how many started and each PR's error."""
+def conflicting(repo, number, token):
+    """Whether the PR conflicts with main; GitHub computes it lazily after main moves."""
+    for _ in range(MERGEABILITY_POLLS):
+        mergeable = gh("api", f"repos/{repo}/pulls/{number}", token=token).get("mergeable")
+        if mergeable is not None:
+            return mergeable is False
+        time.sleep(10)
+    return False  # still unknown: the hourly sweep picks it up
+
+
+def sweep_repository(repo, token, log=False, conflicts=False):
+    """Dispatch reviews for one repository's idle PRs (or, with `conflicts`, its PRs that conflict with main);
+    returns how many started and each PR's error."""
     try:
         workflow = gh("api", f"repos/{repo}/actions/workflows/pr-review.yml", token=token)
     except GitHubError as exc:
@@ -1277,7 +1305,12 @@ def sweep_repository(repo, token, log=False):
     pulls = listing(f"repos/{repo}/pulls?state=open", token)
     default = pulls[0]["base"]["repo"]["default_branch"] if pulls else ""
     idle = [row for row in pulls if row["base"]["ref"] == default
-            and iso_age(row["updated_at"]) > SWEEP_IDLE_SECONDS]
+            and (conflicts or iso_age(row["updated_at"]) > SWEEP_IDLE_SECONDS)]
+    if conflicts:
+        try:
+            idle = [row for row in idle if conflicting(repo, row["number"], token)]
+        except GitHubError as exc:
+            return 0, [exc]
     if not idle:
         return 0, []
     active = set()
@@ -1303,7 +1336,7 @@ def sweep_repository(repo, token, log=False):
             errors.append(exc)  # the other idle PRs are still started
             continue
         if log:
-            summary(f"Started a review for idle PR #{row['number']}.")
+            summary(f"Started a review for {'conflicting' if conflicts else 'idle'} PR #{row['number']}.")
         started += 1
     return started, errors
 
@@ -1335,7 +1368,8 @@ def main():
     state_file = Path(os.environ["RUNNER_TEMP"]) / "pr-review-snapshot.json"
     mode = sys.argv[1]
     if mode == "sweep":
-        sweep(os.environ["PR_REVIEW_GITHUB_TOKEN"], repo if os.environ.get("SWEEP_SCOPE") == "repository" else "")
+        sweep(os.environ["PR_REVIEW_GITHUB_TOKEN"], repo if os.environ.get("SWEEP_SCOPE") == "repository" else "",
+              conflicts=os.environ.get("SWEEP_CONFLICTS") == "true")
         return
     if mode == "scope":
         saved = json.loads(state_file.read_text())
