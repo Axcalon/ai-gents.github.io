@@ -847,15 +847,46 @@ def test_write_access_comes_from_the_repository_permission_not_the_association(m
     assert not review.can_write("org/repo", "final-quality-pr[bot]")
 
 
-def test_draft_or_retargeted_pr_is_left_alone(monkeypatch, github_env, pull_request, status):
-    pull_request["draft"] = True
+def test_retargeted_pr_is_left_alone(monkeypatch, github_env, pull_request, status):
+    reviewed = entry(pull_request, "merge")
+    pull_request["base"]["ref"] = "release"
     monkeypatch.setattr(review, "pr_state", lambda *_: (pull_request, status))
     github = FakeGitHub({})
     monkeypatch.setattr(review, "gh", github)
 
+    review.publish("org/repo", "1", reviewed, True)
+
+    assert github.calls == [] and "retargeted" in github_env.read_text()
+
+
+def test_a_draft_that_passes_review_is_marked_ready_and_merged(monkeypatch, github_env, pull_request, status):
+    pull_request.update(draft=True, node_id="PR_node1")
+    monkeypatch.setattr(review, "pr_state", lambda *_: (pull_request, status))
+    github = FakeGitHub({"graphql": {"data": {"markPullRequestReadyForReview": {"pullRequest": {"isDraft": False}}}},
+                         "pulls/1/merge": {"merged": True}, "issues/1/comments": {"id": 7},
+                         "pulls/1": {"state": "closed", "merged": True}})
+    monkeypatch.setattr(review, "gh", github)
+
     review.publish("org/repo", "1", entry(pull_request, "merge"), True)
 
-    assert github.calls == [] and "became a draft" in github_env.read_text()
+    ready, merge = github.calls[:2]
+    assert ready["args"][:2] == ("api", "graphql") and "id=PR_node1" in ready["args"]
+    assert any("markPullRequestReadyForReview" in arg for arg in ready["args"]) and ready["token"] == "app-token"
+    assert merge["args"][:4] == ("api", "--method", "PUT", "repos/org/repo/pulls/1/merge")
+    assert "GitHub confirmed merge." in github_env.read_text()
+
+
+def test_a_draft_that_fails_review_is_closed_without_being_marked_ready(monkeypatch, github_env, pull_request, status):
+    pull_request["draft"] = True
+    monkeypatch.setattr(review, "pr_state", lambda *_: (pull_request, status))
+    monkeypatch.setattr(review, "close_pr", lambda *_: True)
+    github = FakeGitHub({"pulls/1": {"state": "closed", "merged": False}})
+    monkeypatch.setattr(review, "gh", github)
+
+    review.publish("org/repo", "1", entry(pull_request, "close"), True)
+
+    assert not any("graphql" in call["args"] for call in github.calls)
+    assert "GitHub confirmed close." in github_env.read_text()
 
 
 def test_refused_merge_starts_a_fresh_review(monkeypatch, github_env, pull_request, status):
@@ -1236,11 +1267,12 @@ def test_sweep_starts_reviews_only_for_idle_undecided_prs(monkeypatch, github_en
     review.sweep("app-token")
 
     started = [call["payload"]["inputs"]["pr"] for call in github.calls if call["payload"]]
-    # 5's queued and 6's requested runs are hours old: cancelled and replaced; 8 waits for its author
-    assert started == ["1", "5", "6", "9"]
+    # drafts are reviewed too; 5's queued and 6's requested runs are hours old: cancelled and replaced;
+    # 8 waits for its author
+    assert started == ["1", "2", "5", "6", "9"]
     assert {call["args"][-1] for call in github.calls} >= {"repos/org/a/actions/runs/71/cancel",
                                                           "repos/org/a/actions/runs/72/cancel"}
-    assert "Started 4 review(s) across 2 repositories." in github_env.read_text()
+    assert "Started 5 review(s) across 2 repositories." in github_env.read_text()
 
 
 def test_an_unreadable_repository_fails_the_sweep_after_the_others_are_swept(monkeypatch, github_env):

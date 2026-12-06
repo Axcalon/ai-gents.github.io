@@ -1,7 +1,7 @@
 """Final quality review of one pull request: gather evidence, decide, publish.
 
 Every PR the reviewer evaluates ends merged, repaired (then reviewed again) or closed.
-A run that cannot evaluate yet (checks still running, flaky check rerun, draft) exits
+A run that cannot evaluate yet (checks still running, flaky check rerun) exits
 cleanly; the next check completion, push or hourly sweep starts the review again.
 """
 import base64
@@ -42,6 +42,8 @@ RATE_LIMIT_MAX_WAIT = 150  # three waits still fit the 10-minute publish job
 MAX_UNAPPLIED_REPAIR = 30_000  # proposed edits quoted in the comment when a repair cannot be committed
 CACHE_BREAKPOINT = "<!-- CHACK_PROMPT_CACHE_BREAKPOINT -->"
 ACTIONS = ("merge", "repair", "close")
+READY_FOR_REVIEW_MUTATION = ("mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) "
+                             "{ pullRequest { isDraft } } }")
 PASSING = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 WRITERS = {"admin", "maintain", "write"}
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -447,8 +449,6 @@ def snapshot(repo, number):
         pr, status = pr_state(repo, number)
         if pr["state"] != "open":
             return {"reason": "The PR is already closed."}
-        if pr["draft"]:
-            return {"reason": "The PR is a draft; it is reviewed when marked ready."}
         if pr["base"]["ref"] != pr["base"]["repo"]["default_branch"]:
             return {"reason": "The PR does not target the default branch."}
         if event_head() not in (None, pr["head"]["sha"]):
@@ -995,8 +995,8 @@ def publish(repo, number, entry, apply):
     if pr["head"]["sha"] != entry["head"]:
         summary("Nothing applied: new commits arrived during the review; they get their own review.")
         return
-    if pr["draft"] or pr["base"]["ref"] != pr["base"]["repo"]["default_branch"]:
-        summary("Nothing applied: the PR became a draft or was retargeted during the review.")
+    if pr["base"]["ref"] != pr["base"]["repo"]["default_branch"]:
+        summary("Nothing applied: the PR was retargeted during the review.")
         return
     if fingerprint(repo, pr, status) != entry["state"]:
         summary("Main, checks, reviews or the description changed after the review; reviewing again.")
@@ -1034,6 +1034,10 @@ def publish(repo, number, entry, apply):
         summary(f"Repair {commit['oid']} committed; checks and a new review run on it.")
         return
     else:
+        if pr["draft"]:
+            # Drafts are reviewed like every PR, but GitHub refuses to merge one until it is marked ready.
+            gh("api", "graphql", "-f", f"query={READY_FOR_REVIEW_MUTATION}", "-f", f"id={pr['node_id']}",
+               token=token, attempts=2)
         try:
             response = gh("api", "--method", "PUT", f"{api}/merge", "-f", f"sha={entry['head']}",
                           "-f", "merge_method=squash", "-f", f"commit_title={pr['title'][:200]} (#{number})",
@@ -1121,7 +1125,7 @@ def sweep_repository(repo, token, log=False):
     started, errors = 0, []
     pulls = listing(f"repos/{repo}/pulls?state=open", token)
     default = pulls[0]["base"]["repo"]["default_branch"] if pulls else ""
-    idle = [row for row in pulls if not row["draft"] and row["base"]["ref"] == default
+    idle = [row for row in pulls if row["base"]["ref"] == default
             and iso_age(row["updated_at"]) > SWEEP_IDLE_SECONDS]
     if not idle:
         return 0, []
