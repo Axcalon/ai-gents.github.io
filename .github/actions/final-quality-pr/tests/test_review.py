@@ -126,7 +126,7 @@ def saved():
 def test_review_refuses_to_decide_without_the_owner_read_token(monkeypatch, saved):
     monkeypatch.delenv("ORG_READ_TOKEN", raising=False)
     monkeypatch.setenv("ORG_READ_REPOS", "backend")
-    monkeypatch.setattr(review, "repository_tools", lambda head, base, main: [])
+    monkeypatch.setattr(review, "repository_tools", lambda head, base, main, merge=None: [])
 
     with pytest.raises(RuntimeError, match="other repositories"):
         review.decide(saved)
@@ -136,7 +136,7 @@ def test_the_owner_read_token_is_gone_before_third_party_code_loads(monkeypatch,
     monkeypatch.setenv("ORG_READ_TOKEN", "owner-wide")
     seen = {}
 
-    def third_party_import(head, base, main):
+    def third_party_import(head, base, main, merge=None):
         seen["token"] = review.os.environ.get("ORG_READ_TOKEN")
         raise KeyboardInterrupt  # stop before a model runs
 
@@ -154,7 +154,7 @@ def test_only_a_trusted_pr_can_read_the_owners_other_repositories(monkeypatch, s
     monkeypatch.setenv("ORG_READ_REPOS", "backend")
     if trusted:
         monkeypatch.setenv("ORG_READ_TOKEN", "scoped")
-    monkeypatch.setattr(review, "repository_tools", lambda head, base, main: ["read_file"])
+    monkeypatch.setattr(review, "repository_tools", lambda head, base, main, merge=None: ["read_file"])
     monkeypatch.setattr(review, "organization_tools", lambda repo, token: [f"org_read_file({token})"])
 
     tools = review.review_tools(dict(saved, trusted=trusted))
@@ -165,7 +165,7 @@ def test_only_a_trusted_pr_can_read_the_owners_other_repositories(monkeypatch, s
 def test_an_author_who_can_read_no_other_repository_is_judged_without_them(monkeypatch, saved):
     monkeypatch.delenv("ORG_READ_TOKEN", raising=False)
     monkeypatch.setenv("ORG_READ_REPOS", "")
-    monkeypatch.setattr(review, "repository_tools", lambda head, base, main: ["read_file"])
+    monkeypatch.setattr(review, "repository_tools", lambda head, base, main, merge=None: ["read_file"])
 
     assert review.review_tools(saved) == ["read_file"]
 
@@ -454,16 +454,184 @@ def test_snapshot_builds_bounded_evidence_from_the_exact_revisions(monkeypatch, 
     assert review.CACHE_BREAKPOINT not in saved["evidence"]
 
 
-def test_repaired_or_conflicting_heads_cannot_be_repaired_again(pull_request, status):
+def test_repaired_heads_cannot_be_repaired_again_but_a_conflict_with_main_is_always_resolvable(pull_request, status):
     marker = review.repair_marker(1)
     assert review.decision_rules(pull_request, status, "org/repo", "1", marker + "\n\nreason") == {
         "repair": "the head commit is already a repair by this reviewer"}
     status["mergeable"] = "CONFLICTING"
-    assert set(review.decision_rules(pull_request, status, "org/repo", "1", "Fix")) == {"merge", "repair"}
+    # Resolving the conflict is the reviewer's repair, also after its own earlier repair (main moved since).
+    for message in ("Fix", marker + "\n\nreason"):
+        assert review.decision_rules(pull_request, status, "org/repo", "1", message) == {
+            "merge": "the branch conflicts with main"}
     pull_request["head"]["repo"] = {"full_name": "fork/repo"}
+    assert set(review.decision_rules(pull_request, status, "org/repo", "1", "Fix")) == {"merge", "repair"}
     status["mergeable"] = "MERGEABLE"
     assert review.decision_rules(pull_request, status, "org/repo", "1", "Fix") == {
         "repair": "the branch lives in a fork"}
+
+
+@pytest.fixture
+def conflicting(tmp_path, monkeypatch):
+    """A PR head and a newer main that both rewrote the same line of parser.py since the PR branched."""
+    source = tmp_path / "source"
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(source), "-c", "user.name=T", "-c", "user.email=t@example.com",
+                                        *args], text=True).strip()
+
+    source.mkdir()
+    git("init", "--quiet", "--initial-branch=main")
+    (source / "parser.py").write_text("def parse(text):\n    return text\n")
+    (source / "notes.md").write_text("notes\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    git("checkout", "-qb", "fix")
+    (source / "parser.py").write_text("def parse(text):\n    return text.strip()\n")
+    (source / "cli.py").write_text("from parser import parse\n")
+    git("add", ".")
+    git("commit", "-qm", "Strip input")
+    head = git("rev-parse", "HEAD")
+    git("checkout", "-q", "main")
+    (source / "parser.py").write_text("def parse(text):\n    return text.lower()\n")
+    (source / "notes.md").write_text("notes from main\n")
+    git("add", ".")
+    git("commit", "-qm", "Lower-case input")
+    main = git("rev-parse", "HEAD")
+    work = tmp_path / "checkout"
+    subprocess.check_call(["git", "init", "--quiet", str(work)])
+    subprocess.check_call(["git", "-C", str(work), "fetch", "--quiet", "--depth=1", str(source), head, main, base])
+    monkeypatch.chdir(work)
+    return {"source": source, "git": git, "base": base, "head": head, "main": main}
+
+
+RESOLUTION = {"path": "parser.py", "after": "    return text.strip().lower()\n"}
+
+
+def resolve(tree):
+    """The edit that resolves parser.py's conflict, copied from the merged file as the model reads it."""
+    merged = subprocess.check_output(["git", "show", f"{tree}:parser.py"], text=True)
+    before = merged[merged.index("<<<<<<<"):]
+    return dict(RESOLUTION, before=before)
+
+
+def test_a_conflicting_pr_is_shown_main_merged_into_it_and_may_be_repaired(
+        monkeypatch, conflicting, pull_request, status):
+    pull_request["head"]["sha"], pull_request["base"]["sha"] = conflicting["head"], conflicting["main"]
+    status["mergeable"] = "CONFLICTING"
+    monkeypatch.setattr(review, "pr_state", lambda *_: (pull_request, status))
+    monkeypatch.setattr(review, "fetch_revisions", Mock())
+    monkeypatch.setattr(review, "gh", FakeGitHub({
+        "compare/": {"merge_base_commit": {"sha": conflicting["base"]}}, "issues/1/comments": [],
+        "pulls/1/comments": [], "pulls/1/commits": [], "pulls?state=open": []}))
+
+    saved = review.snapshot("org/repo", "1")
+
+    evidence = json.loads(saved["evidence"])
+    assert evidence["allowed_actions"] == ["repair", "close"]
+    assert evidence["merge_conflicts"]["files"] == ["parser.py"]
+    assert "CONFLICT (content)" in evidence["merge_conflicts"]["git_notes"]
+    merged = saved["merge"]
+    assert (merged["main"], merged["base"], merged["conflicts"]) == (conflicting["main"], conflicting["base"], ["parser.py"])
+    read_file = {tool.name: tool for tool in review.repository_tools(saved["head"], saved["base"], saved["main"],
+                                                                         merged["tree"])}["read_file"]
+    shown = invoke(read_file, path="parser.py", revision="merge")
+    assert "<<<<<<<" in shown and "text.strip()" in shown and "text.lower()" in shown
+    # Both sides' clean changes are already in the merge: main's notes and the PR's new file.
+    assert "notes from main" in invoke(read_file, path="notes.md", revision="merge")
+    assert "from parser import parse" in invoke(read_file, path="cli.py", revision="merge")
+
+
+def test_a_conflict_resolution_that_leaves_markers_is_redecided(conflicting):
+    tree, conflicts, _ = review.merge_main(conflicting["head"], conflicting["main"], conflicting["base"])
+    fix = resolve(tree)
+    answers = iter([
+        {"action": "repair", "reason": "Only fix cli.py.", "edits": [
+            {"path": "cli.py", "before": "from parser import parse", "after": "from parser import parse  # x"}]},
+        {"action": "repair", "reason": "Keep both: strip, then lower-case.", "edits": [fix]},
+    ])
+    prompts = []
+
+    def model(prompt, *_):
+        prompts.append(prompt)
+        return next(answers)
+
+    saved = {"evidence": "{}", "blocked": {"merge": "the branch conflicts with main"}, "head": conflicting["head"],
+             "base": conflicting["base"], "merge": {"tree": tree, "conflicts": conflicts}}
+    assert review.decide(saved, model=model)["edits"] == [fix]
+    assert "still has conflict markers in parser.py" in prompts[1]
+    # Without a conflict a repair still needs an edit; with one Git merged cleanly it may need none.
+    with pytest.raises(ValueError):
+        review.validate_decision({"action": "repair", "reason": "r", "edits": []})
+    assert review.validate_decision({"action": "repair", "reason": "r", "edits": []}, merging=True)["edits"] == []
+
+
+@pytest.fixture
+def remote(conflicting, tmp_path, monkeypatch):
+    """GitHub stood in by a bare repository that github.com URLs resolve to, holding main and the PR branch."""
+    bare = tmp_path / "github" / "org" / "repo.git"
+    subprocess.check_call(["git", "clone", "--quiet", "--bare", str(conflicting["source"]), str(bare)])
+    config = tmp_path / "gitconfig"
+    config.write_text(f'[url "file://{tmp_path / "github"}/"]\n\tinsteadOf = https://github.com/\n'
+                      "[protocol \"file\"]\n\tallow = always\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GH_TOKEN", "workflow-token")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    monkeypatch.setenv("REVIEWER_APP", "final-quality")
+    (tmp_path / "runner").mkdir()
+    return bare
+
+
+def merge_entry(pull_request, conflicting, status, edits):
+    pull_request["head"]["sha"], pull_request["base"]["sha"] = conflicting["head"], conflicting["main"]
+    status["mergeable"] = "CONFLICTING"
+    return dict(entry(pull_request, "repair", edits, status),
+                merge={"main": conflicting["main"], "base": conflicting["base"]})
+
+
+def test_a_resolved_conflict_is_pushed_as_the_merge_of_main_into_the_reviewed_head(
+        monkeypatch, github_env, conflicting, remote, pull_request, status):
+    tree, _, _ = review.merge_main(conflicting["head"], conflicting["main"], conflicting["base"])
+    edits = [resolve(tree), {"path": "tests/test_parser.py", "before": "", "after": "def test_parse():\n    pass\n"}]
+    published = merge_entry(pull_request, conflicting, status, edits)
+    monkeypatch.setattr(review, "pr_state", lambda *_: (pull_request, status))
+    monkeypatch.setattr(review, "gh", FakeGitHub({}))
+
+    review.publish("org/repo", "1", published, True)
+
+    def show(*args):
+        return subprocess.check_output(["git", "--git-dir", str(remote), *args], text=True)
+
+    commit = show("rev-parse", "fix").strip()
+    assert show("log", "-1", "--format=%P", commit).split() == [conflicting["head"], conflicting["main"]]
+    assert show("log", "-1", "--format=%s%n%an", commit).split("\n")[:2] == [
+        "Final quality review repair for PR #1", "final-quality[bot]"]
+    assert show("show", "fix:parser.py") == "def parse(text):\n    return text.strip().lower()\n"
+    assert show("show", "fix:notes.md") == "notes from main\n"
+    assert show("show", "fix:cli.py") == "from parser import parse\n"
+    assert show("show", "fix:tests/test_parser.py").startswith("def test_parse")
+    # Main now merges into the branch without a conflict.
+    assert show("merge-tree", "--write-tree", "main", "fix").count("\n") == 1
+    assert f"Repair {commit} committed" in github_env.read_text()
+
+
+def test_a_merge_repair_never_overwrites_a_push_that_landed_during_the_review(
+        monkeypatch, github_env, conflicting, remote, pull_request, status):
+    tree, _, _ = review.merge_main(conflicting["head"], conflicting["main"], conflicting["base"])
+    published = merge_entry(pull_request, conflicting, status, [resolve(tree)])
+    monkeypatch.setattr(review, "pr_state", lambda *_: (pull_request, status))
+    git = conflicting["git"]
+    git("checkout", "-q", "fix")
+    (conflicting["source"] / "cli.py").write_text("from parser import parse  # author's push\n")
+    git("commit", "-qam", "Author push")
+    pushed = git("rev-parse", "HEAD")
+    subprocess.check_call(["git", "--git-dir", str(remote), "fetch", "--quiet", str(conflicting["source"]), "fix:fix"])
+    monkeypatch.setattr(review, "gh", FakeGitHub({"pulls/1": dict(pull_request, head=dict(pull_request["head"], sha=pushed))}))
+
+    review.publish("org/repo", "1", published, True)
+
+    assert subprocess.check_output(["git", "--git-dir", str(remote), "rev-parse", "fix"], text=True).strip() == pushed
+    assert "Nothing applied: new commits arrived" in github_env.read_text()
 
 
 def test_a_head_that_never_ran_checks_cannot_be_merged(pull_request, status):
