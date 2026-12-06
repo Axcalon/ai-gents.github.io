@@ -59,8 +59,10 @@ Paged tools end with a continuation hint (`continue with first_line=N`) when lin
 
 # Output
 
-Return JSON with exactly `action` (one of `allowed_actions`), `reason` and `edits`.
+Return JSON with exactly `action` (one of `allowed_actions`), `reason`, `edits` and `description`.
 - `reason`: at most 900 characters, factual, citing files and checks. For merge, state the claim and the code you read that proves it; for repair, the defect and fix; for close, what must change.
-- `edits`: empty unless `action` is `repair`. Otherwise one to eight objects with `path`, `before` and `after`, applied in order (none only when `merge_conflicts` lists no file). `before` must match the PR head exactly once, or revision `merge` when `merge_conflicts` is present; copy it from `read_file` output without the line-number prefix. To create a file, use an empty `before`. Files under `.github/`, `AGENTS.md` and `CODEOWNERS` cannot be edited.
+- `edits`: empty unless `action` is `repair`. Otherwise one to eight objects with `path`, `before` and `after`, applied in order (none only when `merge_conflicts` lists no file). `before` must match the PR head exactly once, or revision `merge` when `merge_conflicts` is present; copy it from `read_file` output without the line-number prefix. To create a file, use an empty `before`. Any file of the repository can be edited, workflows and policy files included. A conflicted binary file keeps the PR's version.
+- `description`: empty unless the PR description itself is a defect, for example it lacks sections the repository rules require. Then give the full corrected description with `merge` or `repair`: keep the author's text and claims, and add only what you verified. It replaces the description before your decision is applied. Never with `close`, and never close a PR only for its description.
+- When the author cannot push to the repository (a fork or an author without write access), a `repair` is posted on the PR for the author to apply instead of being committed.
 
-Example: {"action":"close","reason":"The new retry in `jobs/sync.py:88` re-enqueues failed rows without a bound, so a permanently invalid row loops forever; cap attempts and record the terminal failure. `tests/test_sync.py` only checks the happy path.","edits":[]}
+Example: {"action":"close","reason":"The new retry in `jobs/sync.py:88` re-enqueues failed rows without a bound, so a permanently invalid row loops forever; cap attempts and record the terminal failure. `tests/test_sync.py` only checks the happy path.","edits":[],"description":""}

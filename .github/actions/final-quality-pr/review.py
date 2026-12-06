@@ -16,7 +16,7 @@ import sys
 import time
 from urllib.parse import quote
 
-from repair import MAX_FILE_BYTES, GraphQLRejected, apply_edits, collect_edits, commit_repair, protected_path, repair_marker
+from repair import MAX_FILE_BYTES, GraphQLRejected, apply_edits, collect_edits, commit_repair, repair_marker
 
 REVIEW_MODEL = "gpt-5.6-sol"
 
@@ -43,6 +43,8 @@ RATE_LIMIT_MAX_WAIT = 150  # three waits still fit the 10-minute publish job
 MAX_UNAPPLIED_REPAIR = 30_000  # proposed edits quoted in the comment when a repair cannot be committed
 MAX_MERGE_NOTES = 4_000  # Git's notes about the conflicts with main shown to the model
 CONFLICT_MARKER = re.compile(r"^(<<<<<<<|>>>>>>>)( |$)", re.M)
+CLOSE_CAP = 3  # closes of one PR after which it waits for a person
+NEEDS_HUMAN = "needs-human"
 CACHE_BREAKPOINT = "<!-- CHACK_PROMPT_CACHE_BREAKPOINT -->"
 ACTIONS = ("merge", "repair", "close")
 READY_FOR_REVIEW_MUTATION = ("mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) "
@@ -53,10 +55,11 @@ SHA = re.compile(r"[0-9a-f]{40}")
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["action", "reason", "edits"],
+    "required": ["action", "reason", "edits", "description"],
     "properties": {
         "action": {"enum": list(ACTIONS), "type": "string"},
         "reason": {"type": "string"},
+        "description": {"type": "string"},
         "edits": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
             "required": ["path", "before", "after"],
@@ -404,15 +407,9 @@ def decision_rules(pr, status, repo, number, head_commit_message, trusted=None):
     if "merge" not in blocked and not trusted:
         blocked["merge"] = ("the author has no write access; a maintainer can start a review "
                             "from the Actions tab to allow merging")
-    head_repo = pr["head"]["repo"]
-    if not head_repo or head_repo["full_name"] != repo:
-        blocked["repair"] = "the branch lives in a fork"
-    elif not trusted:
-        # A repair is an App-authored commit; an untrusted author must not steer one.
-        blocked["repair"] = ("the author has no write access; a maintainer can start a review "
-                             "from the Actions tab to allow repairing")
-    elif (head_commit_message.splitlines()[:1] == [repair_marker(number)]
-          and status["mergeable"] != "CONFLICTING"):
+    # A fork's or an outside author's repair is posted for the author instead of committed (see publish).
+    if (head_commit_message.splitlines()[:1] == [repair_marker(number)]
+            and status["mergeable"] != "CONFLICTING"):
         # A conflict with main is still resolved on a repaired head: it needs main to move, so it cannot loop.
         blocked["repair"] = "the head commit is already a repair by this reviewer"
     return blocked
@@ -466,6 +463,31 @@ def event_head():
     return (json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()).get("workflow_run") or {}).get("head_sha")
 
 
+def closed_marker(head):
+    return f"<!-- final-quality-closed {head} -->"
+
+
+def earlier_closes(repo, number):
+    """This reviewer's close explanations on the PR, oldest first, as (closed head, reason)."""
+    closes = []
+    for row in listing(f"repos/{repo}/issues/{number}/comments?sort=created", None):
+        match = re.search(r"\A(?:.|\n)*\n<!-- final-quality-closed ([0-9a-f]{40}) -->\Z", row.get("body") or "")
+        if match and own_comment(row):
+            reason = row["body"].removeprefix("Final quality review closed this PR: ").split("\n\n", 1)[0]
+            closes.append((match.group(1), reason))
+    return closes
+
+
+def reclose(closes, head):
+    """A close decided without the model: the PR reached the close cap, or came back unchanged."""
+    if len(closes) >= CLOSE_CAP:
+        return (f"The final review closed this PR {len(closes)} times; a person must decide on it now "
+                f"(label {NEEDS_HUMAN}). Last reason: {closes[-1][1]}")
+    if closes and closes[-1][0] == head:
+        return f"Reopened without new commits since the last close; that reason still applies: {closes[-1][1]}"
+    return None
+
+
 def snapshot(repo, number):
     deadline = time.monotonic() + CHECK_WAIT
     while True:
@@ -481,6 +503,10 @@ def snapshot(repo, number):
         if not waiting or time.monotonic() >= deadline:
             break
         time.sleep(20)
+    closes = earlier_closes(repo, number)
+    reason = reclose(closes, pr["head"]["sha"])
+    if reason:
+        return {"head": pr["head"]["sha"], "closes": len(closes), "preset": {"action": "close", "reason": reason}}
     if pending_checks(status):
         return {"reason": "Waiting for checks: " + ", ".join(pending_checks(status))
                 + ". The review starts again when they complete."}
@@ -555,6 +581,7 @@ def snapshot(repo, number):
         evidence["merge_conflicts"] = {"files": merge["conflicts"][:MAX_MAIN_FILES], "git_notes": merge["notes"]}
     # Keep PR text intact as JSON data without giving it native prompt delimiters.
     return {"head": head, "base": merge_base, "main": main, "state": fingerprint(repo, pr, status, context), "blocked": blocked,
+            "closes": len(closes),
             "trusted": context["trusted"], "author": (pr.get("user") or {}).get("login", ""), "merge": merge,
             "evidence": compact(evidence).replace("<", "\\u003c")}
 
@@ -563,7 +590,8 @@ def snapshot(repo, number):
 
 
 def validate_decision(decision, blocked=None, merging=False):
-    if (not isinstance(decision, dict) or not {"action", "reason"} <= decision.keys() <= {"action", "reason", "edits"}
+    if (not isinstance(decision, dict)
+            or not {"action", "reason"} <= decision.keys() <= {"action", "reason", "edits", "description"}
             or decision["action"] not in ACTIONS or not isinstance(decision["reason"], str)
             or not decision["reason"].strip()):
         raise ValueError("Return exactly one of merge, repair or close with a non-empty reason.")
@@ -576,6 +604,13 @@ def validate_decision(decision, blocked=None, merging=False):
         validated["edits"] = collect_edits(decision.get("edits"), minimum=0 if merging else 1)
     elif decision.get("edits", []) != []:
         raise ValueError("Only a repair may contain edits.")
+    description = decision.get("description", "")
+    if not isinstance(description, str) or len(description) > MAX_DESCRIPTION:
+        raise ValueError(f"The description must be text of at most {MAX_DESCRIPTION} characters.")
+    if description.strip():
+        if action == "close":
+            raise ValueError("A close cannot rewrite the description; leave it empty.")
+        validated["description"] = description.strip()
     return validated
 
 
@@ -833,7 +868,16 @@ def precheck_repair(head, edits, conflicts=()):
         except UnicodeDecodeError as exc:
             raise ValueError(f"{path} is not UTF-8 text; a repair cannot edit it.") from exc
     files = apply_edits(edits, load)
-    unresolved = [path for path in conflicts if CONFLICT_MARKER.search(files[path] if path in files else load(path) or "")]
+
+    def merged_text(path):
+        if path in files:
+            return files[path]
+        try:
+            return git("show", f"{head}:{path}", binary=True, timeout=20).decode("utf-8")
+        except (subprocess.SubprocessError, UnicodeDecodeError):
+            return ""  # deleted by the merge, or binary: Git kept the PR's version, which has no markers
+
+    unresolved = [path for path in conflicts if CONFLICT_MARKER.search(merged_text(path))]
     if unresolved:
         raise ValueError("The merge with main still has conflict markers in " + ", ".join(unresolved[:10])
                          + "; resolve every conflicted file at revision merge.")
@@ -939,9 +983,11 @@ def comment_text(text):
     return text.replace("@", "@" + chr(0x200b))  # a reason quoting @name must not notify that account
 
 
-def close_pr(repo, number, reason, head, token):
+def close_pr(repo, number, reason, head, token, needs_human=False):
     """Explain once, then close; returns False when the PR moved to a new head first."""
-    body = comment_text(f"Final quality review closed this PR: {reason}\n\nPush a fix and reopen the PR to get a new review.")
+    advice = (f"It reached {CLOSE_CAP} closes and waits for a person (label {NEEDS_HUMAN}); reopening it does not "
+              "start another automatic review." if needs_human else "Push a fix and reopen the PR to get a new review.")
+    body = comment_text(f"Final quality review closed this PR: {reason}\n\n{advice}") + "\n" + closed_marker(head)
     pr = gh("api", endpoint(repo, number))
     if pr["head"]["sha"] != head:
         return False
@@ -964,6 +1010,9 @@ def close_pr(repo, number, reason, head, token):
         gh("api", "--method", "PATCH", endpoint(repo, number), "-f", "state=open", token=token)
         withdraw()
         return False
+    if needs_human:  # the hourly runner billing check alerts on this label
+        gh("api", "--method", "POST", f"repos/{repo}/issues/{number}/labels", payload={"labels": [NEEDS_HUMAN]},
+           token=token)
     return True
 
 
@@ -1087,17 +1136,27 @@ def publish(repo, number, entry, apply):
     if pr["base"]["ref"] != pr["base"]["repo"]["default_branch"]:
         summary("Nothing applied: the PR was retargeted during the review.")
         return
-    if fingerprint(repo, pr, status) != entry["state"]:
+    context = judged_context(repo, pr)
+    # A close decided without the model (preset) did not judge checks or mergeability.
+    if not entry.get("preset") and fingerprint(repo, pr, status, context) != entry["state"]:
         summary("Main, checks, reviews or the description changed after the review; reviewing again.")
         requeue(repo, number, entry["head"], token)
         return
     api = endpoint(repo, number)
+    if decision.get("description"):
+        # Before the merge or repair, so the squash and the next review see the corrected description.
+        gh("api", "--method", "PATCH", api, payload={"body": decision["description"]}, token=token)
+        summary("The PR description was rewritten by the reviewer.")
     if action == "close":
-        if not close_pr(repo, number, reason, entry["head"], token):
+        needs_human = int(entry.get("closes") or 0) + 1 >= CLOSE_CAP
+        if not close_pr(repo, number, reason, entry["head"], token, needs_human):
             summary("Nothing applied: new commits arrived during the review; they get their own review.")
             return
     elif action == "repair":
         try:
+            if not context["trusted"]:
+                # An App commit must not be steered by an author without write access: the verdict is posted instead.
+                raise ValueError("the author has no write access, so the repair is left for the author to apply")
             if entry.get("merge"):
                 commit = commit_merge_repair(repo, number, pr, entry["merge"], decision["edits"], reason, token)
             else:
@@ -1291,6 +1350,7 @@ def main():
         saved = json.loads(state_file.read_text())
         merge = saved.get("merge")
         action_output("decision", compact({"head": saved["head"], "state": saved["state"], "decision": decide(saved),
+                                           "closes": saved["closes"],
                                            **({"merge": {"main": merge["main"], "base": merge["base"]}} if merge else {})}))
         return
     number = resolve_pr(repo) if mode == "snapshot" else os.environ.get("REVIEW_PR", "")
@@ -1301,6 +1361,12 @@ def main():
         raise ValueError("Invalid PR number")
     if mode == "snapshot":
         saved = snapshot(repo, number)
+        if "preset" in saved:
+            summary(f"PR #{number}: {saved['preset']['reason']}")
+            action_output("decision", compact({"head": saved["head"], "state": "", "decision": saved["preset"],
+                                               "closes": saved["closes"], "preset": True}))
+            action_output("pr", number)
+            return
         if "evidence" not in saved:
             summary(f"PR #{number}: {saved['reason']}")
             return

@@ -25,20 +25,13 @@ def repair_marker(number):
     return f"Final quality review repair for PR #{number}"
 
 
-def protected_path(path):
-    """Workflow, ownership and agent-policy files are never edited by a repair."""
-    name = path.rsplit("/", 1)[-1]
-    return path.startswith(".github/") or name in {"AGENTS.md", "CODEOWNERS"}
-
-
 def editable_path(path):
+    """Any file of the repository, workflows and policy files included; never Git's own directory."""
     parts = path.split("/")
     return (
         0 < len(path) <= 400
-        and all(part not in {"", ".", ".."} for part in parts)
-        and not parts[0].startswith(".git")
+        and all(part not in {"", ".", "..", ".git"} for part in parts)
         and all(c.isprintable() and c not in {"\\", ":"} for c in path)
-        and not protected_path(path)
     )
 
 
@@ -51,7 +44,7 @@ def collect_edits(raw, minimum=1):
                 or edit["before"] == edit["after"]):
             raise ValueError("Each edit needs path, before and a different after text.")
         if not editable_path(edit["path"]):
-            raise ValueError(f"{edit['path']} cannot be edited by a repair (workflow, policy or invalid path).")
+            raise ValueError(f"{edit['path']} is not a valid repository path.")
     if sum(len(value.encode()) for edit in raw for value in edit.values()) > MAX_EDIT_BYTES:
         raise ValueError("The repair exceeds the edit size budget.")
     return raw
