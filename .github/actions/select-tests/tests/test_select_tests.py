@@ -69,6 +69,15 @@ def test_a_test_that_globs_an_extension_checks_every_such_file(tmp_path):
     assert chosen(root, "app/agent_chack.yaml") == ["tests/test_prompt.py"]  # app/loader.py's "**/*.yaml" is generic
 
 
+def test_a_test_walking_the_sources_checks_every_module_it_never_imports(tmp_path):
+    root = repo(tmp_path, {**LAYOUT, "tests/test_routes.py": "from pathlib import Path\nROUTES = Path('app').glob('*.py')\n"})
+    assert chosen(root, "app/core.py") == ["tests/test_core.py", "tests/test_routes.py", "tests/test_service.py"]
+    assert chosen(root, "app/agent_chack.yaml") == ["tests/test_prompt.py"]
+    # A module walking the sources is a generic loader, not a check of each module.
+    assert chosen(repo(tmp_path / "loader", {**LAYOUT, "app/loader.py": "import glob\nFILES = glob.glob('**/*.py')\n"}),
+                  "app/core.py") == ["tests/test_core.py", "tests/test_service.py"]
+
+
 def test_deleting_a_module_runs_the_tests_that_imported_it(tmp_path):
     root = repo(tmp_path, {k: v for k, v in LAYOUT.items() if k != "app/core.py"})
     assert chosen(root, "app/core.py") == ["tests/test_core.py", "tests/test_service.py"]

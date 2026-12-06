@@ -7,6 +7,7 @@ Composite action that tells a repository's PR CI which test files a pull request
 - **Selection:** done by [select_tests.py](select_tests.py) on the merge commit's diff, old and new names included.
   - A changed test file selects itself.
   - A changed or deleted Python module selects every test that imports it, directly or through other repository modules.
+    It also selects every test that walks the sources (`rglob("*.py")`, a route or boundary check), which reads the module without importing it.
   - A data file (prompt, template, doc) selects the tests that name it, and the tests that import a module naming it. A module names a file by its path, its file name, or a glob such as `*_chack.yaml`; extension-only globs like `*.md` count only in a test file, which then checks every such file; a bare `*` names nothing. Package data that nothing names selects the tests of the modules in its package.
 - **When it runs everything:** dependency files (`requirements*.txt`, `pyproject.toml`, `setup.py`/`setup.cfg`, lock files), `pytest.ini`, `tox.ini`, any `conftest.py`, a `run-all` match, a non-`pull_request` event, or a selection error.
 - **When it runs nothing:** a change no test reads, such as a doc nothing references.
