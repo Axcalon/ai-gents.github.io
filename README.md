@@ -6,15 +6,15 @@
 with static illustrative examples, responsive navigation and reduced-motion-aware
 animations. `pages/request-access.js` is the invite-only request form. Shared
 marketing styles live in `theme/marketing.css`; logo assets live in `public/`.
-The site remains statically exported to GitHub Pages, including the
+The site is statically exported to S3 behind CloudFront and to legacy GitHub Pages, including the
 `/request-access/` directory route. Do not add a Next.js API handler for this form.
 
-The form posts to `https://contact.naxusai.com/access-requests`, deployed by
+The form posts to `https://contact.xcalon.ai/access-requests`, deployed by
 `Axcalon/Infra` (`landing_contact.tf`). The existing Turnstile widget sitekey is
 `0x4AAAAAAF03PSpnBuhgq60_`, with action `access_request`. Its secret belongs only
 in AWS Secrets Manager `naxus/landing/turnstile`, never in this repository or a
 `NEXT_PUBLIC_*` variable. The server validates success, action and production
-hostname before emailing all fields to `info@naxusai.com`, with the requester's
+hostname before emailing all fields to `info@xcalon.ai`, with the requester's
 email as Reply-To. Failed submissions retain the form and reset the CAPTCHA.
 Turnstile runs only after the visitor clicks "Verify I’m human"; each submission
 still requires a fresh token. Managed Turnstile may complete without a second
