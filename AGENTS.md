@@ -1,24 +1,21 @@
 # Agent instructions
 
-## Branch hygiene
+## Documentation map
 
-- **Use `main` as the base for agent changes.** Respect reviews, checks, and branch protection.
-- **Create only needed branches.** Check `git status` and worktrees first. Use one short-lived branch per change, reuse it for revisions, and preserve others' work. Avoid speculative or duplicate branches.
-- **Clean up after a verified merge.** Confirm the changes landed, including after squash/rebase, and that no open PR or unmerged work needs the branch. Delete only your completed task's remote/local branch and worktree; prune stale refs. Never delete default, protected, shared, or unrelated branches.
-- **Leave a clean environment.** Check for leftover branches, worktrees, and uncommitted changes. Clean up safely or explain what must remain; never merge or delete when authorization or safety is uncertain.
+[README.md](README.md#current-landing-and-access-requests) owns page behavior. Verify build scripts in [package.json](package.json) and publishing in [nextjs.yml](.github/workflows/nextjs.yml). Keep the page map current when a route changes.
+
+Keep setup and validation steps in README.md. Keep AGENTS.md focused on mandatory rules and task links. Read the relevant section first. Verify facts against code or workflows, update the owner in the same PR and link it elsewhere. Remove stale references and check paths and heading anchors after moves.
 
 ## Agent prompts
 
-- **Keep agent identities platform-neutral.** Model-facing instructions must describe only the agent's task, scope, tools and output; never tell an agent that it belongs to, works for, or represents Naxus, AI-Gents or any other company, product or platform. Apply this to system/user prompts, shared fragments, injected guidance and launcher-built text, and review the final rendered prompt. Keep names only when needed to use a tool, locate a resource or describe the target; they must not imply agent affiliation.
+Keep model-facing identities platform-neutral across prompts, fragments and injected text. Check the rendered result. Include only task, scope, tools and output. Name resources, targets or tools only when necessary. Never imply company or platform affiliation.
 
 ## PR and Orca worktree lifecycle
 
-- **Keep every PR complete and scoped.** Include all changes needed to fulfill the requested task (including required tests and documentation) in that PR; do not leave necessary changes only in a local edit, another branch, or a worktree. Before opening or updating the PR, review its diff against the default branch and discard unrelated or unnecessary changes introduced by this task from both the PR and the local task branch/worktree; do not leave stray task edits or commits behind. Preserve other people's or pre-existing work, and report uncertain ownership instead of discarding it.
-- If a task will not produce a PR, safely remove only its own task branch (local and remote) and Orca/git worktree after preserving valuable or uncommitted work. Do not leave abandoned branches or worktrees. If cleanup would risk data loss or affect someone else's work, report the blocker rather than deleting it or claiming completion.
-- Keep the branch and worktree while its PR is open. After verifying the PR is merged, delete its task branch (remote and local) and Orca/git worktree and verify cleanup. Never delete default, protected, shared, unrelated, or dirty branches/worktrees; respect reviews, required checks, and branch protection.
+Check status and worktrees. Reuse one task branch from `main` per change. Change `main` by PR only. Review the full diff, include required tests and docs, remove only your stray edits and return the PR URL. Respect checks, reviews and branch protection.
+
+Keep open PR worktrees and branches. Verify merge (including squash/rebase) or preserve work if no PR. Check remaining PRs and unmerged work before deleting only this task’s clean local/remote branches and Git/Orca worktree. Prune stale refs and verify cleanup. Protect default, shared, protected, dirty or unrelated work. Report uncertainty before merging or deleting.
 
 ## Pull request rationale and solution quality
 
-- Before creating or updating any PR, investigate the problem and compare credible options. Implement the best-supported option for this repository, not merely the first one that works: prefer the simplest coherent, well-organized approach that fixes the root cause while being efficient/optimized for the actual workload, maintainable, and resilient to failures and edge cases. Validate tradeoffs with appropriate tests or measurements; do not invent performance or superiority claims.
-- Every open PR, including drafts, must have a detailed, current description: why the change was needed; the problem and expected fix/outcome; how the solution works; alternatives considered; why the chosen fix is the simplest, best-organized, most efficient/optimized, and most resilient reasonable option for this context; evidence and verification; remaining risks and tradeoffs. Keep the description synchronized with changes to the PR, and fill in missing rationale when taking over an existing open PR. Do not leave empty or placeholder descriptions.
-- If the best option is unclear, investigate further or explicitly describe the uncertainty and tradeoffs instead of claiming unsupported certainty.
+Compare alternatives before opening or updating a PR. Keep descriptions current, including drafts and inherited PRs. Explain the problem, expected result, implementation and why this root fix is simplest to maintain. Cover alternatives, workload efficiency, failure handling, verification, risks and tradeoffs. Test claims or state uncertainty.
