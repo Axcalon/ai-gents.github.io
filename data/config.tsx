@@ -5,7 +5,7 @@ import { Logo } from "./logo";
 const siteConfig = {
   logo: Logo,
   seo: {
-    title: "Axcalon",
+    title: "Xcalon",
     description: "Offensive AI for finding zero-days in code and infrastructure",
   } as NextSeoProps,
   termsUrl: "#",
@@ -36,7 +36,7 @@ const siteConfig = {
     ],
   },
   footer: {
-    copyright: <>AXCALON © {new Date().getFullYear()} - All rights reserved</>,
+    copyright: <>XCALON © {new Date().getFullYear()} - All rights reserved</>,
     links: [
       {
         href: "mailto:info@xcalon.ai",
