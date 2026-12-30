@@ -1,12 +1,5 @@
-import { Avatar, Text, HStack } from "@chakra-ui/react";
+import Image from "next/image";
 
-export const Logo = () => {
-  return (
-    <HStack>
-      <Avatar size="sm" src="/axcalon-icon.png" />
-      <Text fontSize="3xl" fontWeight="bold">
-        AXCALON
-      </Text>
-    </HStack>
-  );
-};
+export const Logo = () => (
+  <Image unoptimized src="/xcalon.svg" alt="Xcalon" width={104} height={32} />
+);

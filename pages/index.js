@@ -93,8 +93,7 @@ export default function Landing() {
     <header className={menu ? "nx-nav open" : "nx-nav"} style={{"position": "sticky", "top": "0", "zIndex": "5", "padding": "14px 24px", "display": "flex", "justifyContent": "center"}}>
       <button className="nx-menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button><div style={{"width": "100%", "maxWidth": "1180px", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "20px", "flexWrap": "wrap", "padding": "10px 12px 10px 18px", "borderRadius": "16px", "background": "rgba(10,14,20,0.55)", "backdropFilter": "blur(22px) saturate(150%)", "border": "1px solid rgba(255,255,255,0.08)", "boxShadow": "inset 0 1px 0 rgba(255,255,255,0.05)"}}>
         <a href={"#home"} style={{"display": "flex", "alignItems": "center", "gap": "11px", "color": "#E6ECF4"}}>
-          <Image unoptimized src="/axcalon-icon.png" alt="" width={24} height={24} />
-          <span style={{"fontFamily": "'Geist Mono',monospace", "fontWeight": "500", "letterSpacing": "0.28em", "fontSize": "14px"}}>AXCALON</span>
+          <Image unoptimized src="/xcalon.svg" alt="Xcalon" width={130} height={40} />
         </a>
         <nav style={{"display": "flex", "alignItems": "center", "gap": "6px", "flexWrap": "wrap", "fontSize": "13.5px"}}>
           <a href={"#code"} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-0">Code</a>
@@ -465,8 +464,7 @@ export default function Landing() {
     <footer style={{"padding": "0 24px 40px", "display": "flex", "justifyContent": "center"}}>
       <div style={{"width": "100%", "maxWidth": "1180px", "paddingTop": "24px", "borderTop": "1px solid rgba(255,255,255,0.07)", "display": "flex", "justifyContent": "space-between", "alignItems": "center", "gap": "16px", "flexWrap": "wrap"}}>
         <div style={{"display": "flex", "alignItems": "center", "gap": "12px"}}>
-          <Image unoptimized src="/axcalon-icon.png" alt="" width={20} height={20} />
-          <span style={{"fontFamily": "'Geist Mono',monospace", "fontSize": "12px", "letterSpacing": "0.2em"}}>AXCALON</span>
+          <Image unoptimized src="/xcalon.svg" alt="Xcalon" width={104} height={32} />
           <span style={{"fontFamily": "'Geist Mono',monospace", "fontSize": "11.5px", "color": "rgba(230,236,244,0.4)"}}>© 2026 · All rights reserved</span>
         </div>
         <nav style={{"display": "flex", "gap": "20px", "flexWrap": "wrap", "fontSize": "13px"}}>
