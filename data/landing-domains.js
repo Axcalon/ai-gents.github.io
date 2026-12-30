@@ -1,1 +1,1 @@
-export const domain = 'axcalon.com';
+export const domain = 'xcalon.ai';
