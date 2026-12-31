@@ -1,3 +1,4 @@
-import ContactForm from '../../components/contact-form';
+import DemoForm from '../../components/demo-form';
 
-export default function Page() { return <ContactForm locale="es" kind="access"/>; }
+// Kept so existing links work; its canonical URL is /request-a-demo/.
+export default function Page() { return <DemoForm locale="es"/>; }
