@@ -68,6 +68,7 @@ jobs:
           npm run lint
           npm run build
           test -s out/index.html
+          test -s out/request-a-demo/index.html
           test -s out/request-access/index.html
       - name: Test the shared test-selection action
         if: steps.scope.outputs.selector == 'true'

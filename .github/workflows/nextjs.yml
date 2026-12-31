@@ -124,6 +124,7 @@ jobs:
           set -euo pipefail
           bucket=s3://axcalon-landing-947247140022/
           test -s out/index.html
+          test -s out/request-a-demo/index.html
           test -s out/request-access/index.html
           aws s3 sync out/ "$bucket" --exclude '*.html' --only-show-errors
           aws s3 cp out/ "$bucket" --recursive --exclude '*' --include '*.html' --cache-control no-cache --only-show-errors

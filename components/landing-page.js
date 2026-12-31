@@ -1,7 +1,7 @@
 import Head from 'next/head';
 import Image from 'next/image';
 import Link from 'next/link';
-import { Fragment, useState } from 'react';
+import { Fragment, useRef } from 'react';
 import { useTypewriter } from '../hooks/use-typewriter';
 import { domain } from '../data/landing-domains';
 import { localeLinks, localePath, translator } from '../data/i18n';
@@ -22,10 +22,11 @@ function ContinuousBand({ label, title, text }) {
 
 export default function LandingPage({ locale }) {
  const t = translator(locale), other = t('es', 'en');
- const accessPath = localePath(locale, '/request-access/'), demoPath = localePath(locale, '/book-a-demo/');
+ const demoPath = localePath(locale, '/request-a-demo/');
  const typed = useTypewriter(locale === 'es' ? ['sean explotadas.', 'sean incidentes.', 'lleguen a producción.', 'afecten al servicio.'] : ['are exploited.', 'become incidents.', 'reach production.', 'disrupt your operations.']);
  const typedOrg = useTypewriter(['HackTricks']);
- const [menu, setMenu] = useState(false);
+ const menu = useRef(null), closeMenu = () => { menu.current.open = false; };
+ const loginUrl = `https://dashboard.${domain}/auth/login`;
  const {backdrop, animState, services, commits, extAttacks, mobileSteps, reconRows, pipeline, routes, features} = (() => {
     const cy = '#4BF0C0', red = '#ff6b6b', grn = 'oklch(0.8 0.15 160)', vio = 'oklch(0.78 0.12 300)', amb = 'oklch(0.86 0.13 90)';
     return {
@@ -34,10 +35,10 @@ export default function LandingPage({ locale }) {
       typed: typed,
       typedOrg: typedOrg,
       services: [
-        { n: '01', tag: t("CODE SCANNING", "AUDITORÍA DE CÓDIGO"), href: '#code', always: t("Agent teams keep reviewing your repositories, commits and PRs as they change.", "Equipos de agentes revisan tus repositorios, commits y PRs a medida que cambian."), c: cy, t: t("Zero-day research in your code, plus commit and PR monitoring", "Búsqueda de zero-days en tu código y revisión de commits y PRs"), input: t("A GitHub repo or a ZIP", "Un repositorio de GitHub o un ZIP"), does: [t("Full-repo search for unknown vulnerabilities", "Búsqueda de vulnerabilidades desconocidas en todo el repositorio"), t("Every new commit and PR checked before merge", "Revisión de cada commit y cada PR antes de integrarlo"), t("Each finding validated with a PoC and a fix", "Cada hallazgo, validado con una PoC y una solución")] },
-        { n: '02', tag: t("EXTERNAL ATTACK SURFACE RED TEAM", "RED TEAM DE SUPERFICIE EXTERNA"), href: '#external', always: t("Agent teams keep mapping and testing your perimeter as new assets and exposures appear.", "Equipos de agentes mapean y evalúan tu perímetro a medida que aparecen activos y exposiciones."), c: vio, t: t("Organization recon plus full external blackbox testing", "Reconocimiento de la organización y prueba externa completa de caja negra"), input: t("A company name, or your own target list", "El nombre de la empresa o tu lista de objetivos"), does: [t("Finds the domains, IPs, repos and apps it owns", "Identifica sus dominios, IPs, repositorios y apps"), t("Detects leaked secrets and credentials", "Detecta secretos y credenciales filtrados"), t("Tests exposed services and network misconfigurations", "Evalúa servicios expuestos y errores de configuración de red"), t("Pentests every web app it finds", "Realiza un pentest de cada aplicación web que encuentra")] },
-        { n: '03', tag: t("WEB APPLICATIONS", "APLICACIONES WEB"), href: '#websites', always: t("Agent teams keep retesting your apps as routes, roles and features change.", "Equipos de agentes vuelven a evaluar tus aplicaciones cuando cambian rutas, roles o funciones."), c: grn, t: t("Full web application blackbox pentest", "Pentest completo de caja negra de aplicaciones web"), input: t("A URL, with or without credentials", "Una URL, con o sin credenciales"), does: [t("Maps every route, API, role and technology", "Mapea rutas, APIs, roles y tecnologías"), t("Designs and runs threat checks specific to each app", "Diseña y ejecuta pruebas específicas para cada aplicación"), t("Access control, injection, auth and business logic", "Control de acceso, inyección, autenticación y lógica de negocio")] },
-        { n: '04', tag: t("MOBILE APPLICATIONS", "APLICACIONES MÓVILES"), href: '#mobile', always: t("Agent teams keep testing new app releases and the APIs behind them.", "Equipos de agentes evalúan las nuevas versiones de tus apps y sus APIs."), c: red, t: t("Full mobile application blackbox pentest", "Pentest completo de caja negra de aplicaciones móviles"), input: t("A store link, an APK or an IPA", "Un enlace a la tienda, un APK o un IPA"), does: [t("Android and iOS, static and dynamic", "Android e iOS, análisis estático y dinámico"), t("Secrets, deep links, exported components, storage", "Secretos, deep links, componentes exportados y almacenamiento"), t("Tests the backend APIs the app talks to", "Evalúa las APIs con las que se comunica la app")] },
+        { n: '01', tag: t("CODE SCANNING", "AUDITORÍA DE CÓDIGO"), href: '#code', nav: t("Code audits", "Auditoría de código"), always: t("Agent teams keep reviewing your repositories, commits and PRs as they change.", "Equipos de agentes revisan tus repositorios, commits y PRs a medida que cambian."), c: cy, t: t("Zero-day research in your code, plus commit and PR monitoring", "Búsqueda de zero-days en tu código y revisión de commits y PRs"), input: t("A GitHub repo or a ZIP", "Un repositorio de GitHub o un ZIP"), does: [t("Full-repo search for unknown vulnerabilities", "Búsqueda de vulnerabilidades desconocidas en todo el repositorio"), t("Every new commit and PR checked before merge", "Revisión de cada commit y cada PR antes de integrarlo"), t("Each finding validated with a PoC and a fix", "Cada hallazgo, validado con una PoC y una solución")] },
+        { n: '02', tag: t("EXTERNAL ATTACK SURFACE RED TEAM", "RED TEAM DE SUPERFICIE EXTERNA"), href: '#external', nav: t("External red team", "Red team externo"), always: t("Agent teams keep mapping and testing your perimeter as new assets and exposures appear.", "Equipos de agentes mapean y evalúan tu perímetro a medida que aparecen activos y exposiciones."), c: vio, t: t("Organization recon plus full external blackbox testing", "Reconocimiento de la organización y prueba externa completa de caja negra"), input: t("A company name, or your own target list", "El nombre de la empresa o tu lista de objetivos"), does: [t("Finds the domains, IPs, repos and apps it owns", "Identifica sus dominios, IPs, repositorios y apps"), t("Detects leaked secrets and credentials", "Detecta secretos y credenciales filtrados"), t("Tests exposed services and network misconfigurations", "Evalúa servicios expuestos y errores de configuración de red"), t("Pentests every web app it finds", "Realiza un pentest de cada aplicación web que encuentra")] },
+        { n: '03', tag: t("WEB APPLICATIONS", "APLICACIONES WEB"), href: '#websites', nav: t("Web app pentesting", "Pentesting web"), always: t("Agent teams keep retesting your apps as routes, roles and features change.", "Equipos de agentes vuelven a evaluar tus aplicaciones cuando cambian rutas, roles o funciones."), c: grn, t: t("Full web application blackbox pentest", "Pentest completo de caja negra de aplicaciones web"), input: t("A URL, with or without credentials", "Una URL, con o sin credenciales"), does: [t("Maps every route, API, role and technology", "Mapea rutas, APIs, roles y tecnologías"), t("Designs and runs threat checks specific to each app", "Diseña y ejecuta pruebas específicas para cada aplicación"), t("Access control, injection, auth and business logic", "Control de acceso, inyección, autenticación y lógica de negocio")] },
+        { n: '04', tag: t("MOBILE APPLICATIONS", "APLICACIONES MÓVILES"), href: '#mobile', nav: t("Mobile app pentesting", "Pentesting móvil"), always: t("Agent teams keep testing new app releases and the APIs behind them.", "Equipos de agentes evalúan las nuevas versiones de tus apps y sus APIs."), c: red, t: t("Full mobile application blackbox pentest", "Pentest completo de caja negra de aplicaciones móviles"), input: t("A store link, an APK or an IPA", "Un enlace a la tienda, un APK o un IPA"), does: [t("Android and iOS, static and dynamic", "Android e iOS, análisis estático y dinámico"), t("Secrets, deep links, exported components, storage", "Secretos, deep links, componentes exportados y almacenamiento"), t("Tests the backend APIs the app talks to", "Evalúa las APIs con las que se comunica la app")] },
       ],
       commits: [
         { ref: 'PR #482', title: t("Add bulk certificate export", "Añadir exportación masiva de certificados"), status: t("BLOCKED · path traversal introduced", "BLOQUEADO · introduce path traversal"), fg: '#ff9a9a', bg: 'rgba(255,90,90,0.12)', bd: 'rgba(255,90,90,0.4)' },
@@ -91,12 +92,6 @@ export default function LandingPage({ locale }) {
         { t: t("Autonomous research in depth", "Investigación autónoma en profundidad"), d: t("Combines code graphs with dynamic testing to investigate large, complex environments, with an auditable record of every check.", "Combina grafos de código y pruebas dinámicas para investigar entornos amplios y complejos, con un registro auditable de cada prueba."), c: cy },
       ],
     };})();
- const europe = [
-  { t: t('Developed in Spain', 'Desarrollada en España'), d: t('Our own platform, with direct access to the people who build it, in Spanish or English.', 'Plataforma propia, con trato directo con quienes la desarrollan, en español o en inglés.') },
-  { t: t('Less strategic dependence', 'Menos dependencia estratégica'), d: t('A European supplier for offensive security, a capability that has often depended on vendors outside the EU.', 'Un proveedor europeo de seguridad ofensiva, una capacidad que a menudo ha dependido de fabricantes de fuera de la UE.') },
-  { t: t('Your choice of AI provider', 'Tú eliges el proveedor de IA'), d: t('Connect your organization’s own AI provider accounts and decide which ones each assessment can use.', 'Conecta las cuentas de IA de tu organización y decide cuáles puede usar cada evaluación.') },
-  { t: t('Evidence for European regulation', 'Evidencias para la normativa europea'), d: t('Traceable tests and findings that can support your NIS2, DORA and ENS security work.', 'Pruebas y hallazgos trazables que pueden apoyar tu trabajo de seguridad en NIS2, DORA y ENS.') },
- ];
  return <><Head><title>{t('Xcalon · European AI offensive security for code, perimeter, web and mobile apps', 'Xcalon · Seguridad ofensiva europea con IA para código, perímetro, web y móvil')}</title><meta name="description" content={t('Spanish and European offensive security technology. AI agent teams continuously test your code, external attack surface, web and mobile apps, with evidence and a fix for every finding.', 'Tecnología española y europea de seguridad ofensiva. Equipos de agentes de IA evalúan de forma continua tu código, superficie externa y apps web y móviles, con evidencias y una solución para cada hallazgo.')}/>{localeLinks({ locale })}</Head>
 
 
@@ -113,23 +108,21 @@ export default function LandingPage({ locale }) {
   <div style={{"position": "relative", "zIndex": "1", "display": "flex", "flexDirection": "column"}}>
 
 
-    <header className={menu ? "nx-nav open" : "nx-nav"} style={{"position": "sticky", "top": "0", "zIndex": "5", "padding": "14px 24px", "display": "flex", "justifyContent": "center"}}>
-      <button className="nx-menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>{t("Menu", "Menú")}</button><div style={{"width": "100%", "maxWidth": "1180px", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "20px", "flexWrap": "wrap", "padding": "10px 12px 10px 18px", "borderRadius": "16px", "background": "rgba(10,14,20,0.55)", "backdropFilter": "blur(22px) saturate(150%)", "border": "1px solid rgba(255,255,255,0.08)", "boxShadow": "inset 0 1px 0 rgba(255,255,255,0.05)"}}>
-        <a href={"#home"} style={{"display": "flex", "alignItems": "center", "gap": "11px", "color": "#E6ECF4"}}>
-          <Image unoptimized src="/xcalon.svg" alt="Xcalon" width={130} height={40} />
-        </a>
-        <nav style={{"display": "flex", "alignItems": "center", "gap": "6px", "flexWrap": "wrap", "fontSize": "13.5px"}}>
-          <a href="#europe" style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-0">{t("European tech", "Soberanía")}</a>
-          <a href={"#code"} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-0">{t("Code", "Código")}</a>
-          <a href={"#external"} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-1">Red team</a>
-          <a href={"#websites"} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-2">{t("Web apps", "Apps web")}</a>
-          <a href={"#mobile"} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-3">{t("Mobile apps", "Móviles")}</a>
-          <a href={`https://docs.${domain}/`} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-4">Docs</a>
-          <a href={"#contact"} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-5">{t("Contact", "Contacto")}</a>
-          <a href={`https://dashboard.${domain}/auth/login`} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-6">{t("Log in", "Entrar")}</a>
-          <Link href={localePath(other)} hrefLang={other} lang={other} aria-label={t("Ver en español", "View in English")} style={{"padding": "8px 12px", "borderRadius": "9px", "color": "rgba(230,236,244,0.7)"}} className="nx-hover-6 nx-keep">{other.toUpperCase()}</Link>
-          <Link href={demoPath} style={{"marginLeft": "6px", "padding": "7px 15px", "borderRadius": "10px", "fontWeight": "500", "color": "#4BF0C0", "border": "1px solid rgba(75,240,192,0.5)"}} className="nx-hover-9 nx-keep">{t("Book a demo", "Reservar demo")}</Link>
-          <Link href={accessPath} style={{"marginLeft": "6px", "padding": "8px 16px", "borderRadius": "10px", "fontWeight": "500", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 24px -4px rgba(75,240,192,0.6)"}} className="nx-hover-7">{t("Request access", "Solicitar acceso")}</Link>
+    <header className="nx-nav">
+      <div>
+        <a href="#home" className="nx-nav-logo"><Image unoptimized src="/xcalon.svg" alt="Xcalon" width={130} height={40}/></a>
+        <nav>
+          <details ref={menu} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) closeMenu(); }} onKeyDown={event => { if (event.key === 'Escape') { closeMenu(); menu.current.querySelector('summary').focus(); } }}>
+            <summary>{t("Services", "Servicios")}</summary>
+            <div onClick={closeMenu}>
+              {services.map(service => <a key={service.href} href={service.href}>{service.nav}</a>)}
+              <Link className="nx-nav-small" href={localePath(other)} hrefLang={other} lang={other}>{t("Español", "English")}</Link>
+              <a className="nx-nav-small" href={loginUrl}>{t("Log in", "Entrar")}</a>
+            </div>
+          </details>
+          <Link className="nx-nav-wide" href={localePath(other)} hrefLang={other} lang={other} aria-label={t("Ver en español", "View in English")}>{other.toUpperCase()}</Link>
+          <a className="nx-nav-wide" href={loginUrl}>{t("Log in", "Entrar")}</a>
+          <Link href={demoPath} className="nx-nav-demo">{t("Request a demo", "Solicitar demo")}</Link>
         </nav>
       </div>
     </header>
@@ -140,12 +133,11 @@ export default function LandingPage({ locale }) {
       <section style={{"width": "100%", "maxWidth": "1180px", "padding": "72px 0 56px", "display": "flex", "flexDirection": "column", "alignItems": "center", "gap": "26px", "textAlign": "center"}}>
         <span style={{"display": "inline-flex", "alignItems": "center", "gap": "8px", "padding": "6px 12px", "borderRadius": "999px", "fontFamily": "'Geist Mono',monospace", "fontSize": "11px", "letterSpacing": "0.14em", "color": "#4BF0C0", "background": "rgba(75,240,192,0.08)", "border": "1px solid rgba(75,240,192,0.3)"}}><span style={{"width": "6px", "height": "6px", "borderRadius": "50%", "background": "#4BF0C0", "boxShadow": "0 0 8px #4BF0C0", "animation": "nxpulse 1.8s ease-in-out infinite"}}></span><Flags/>{t("SPANISH & EUROPEAN TECHNOLOGY", "TECNOLOGÍA ESPAÑOLA Y EUROPEA")}</span>
         <h1 style={{"margin": "0", "maxWidth": "960px", "fontSize": "clamp(40px,6.2vw,72px)", "lineHeight": "1.04", "fontWeight": "500", "letterSpacing": "-0.035em", "textWrap": "balance"}}>Xcalon - <span style={{"color": "#4BF0C0", "textShadow": "0 0 40px rgba(75,240,192,0.35)"}}>{t("European Agentic Offensive Security Platform", "Plataforma europea de seguridad ofensiva con agentes de IA")}</span></h1>
-        <p style={{"margin": "0", "maxWidth": "660px", "fontSize": "18px", "lineHeight": "1.55", "color": "rgba(230,236,244,0.62)", "textWrap": "pretty"}}>{t("Built in Spain for large enterprises and public administrations. Agent teams continuously test your code, applications and infrastructure, and prove every finding with evidence and a fix.", "Desarrollada en España para grandes empresas y administraciones públicas. Equipos de agentes evalúan de forma continua tu código, tus aplicaciones y tu infraestructura, y demuestran cada hallazgo con evidencias y una solución.")}</p>
+        <p style={{"margin": "0", "maxWidth": "660px", "fontSize": "18px", "lineHeight": "1.55", "color": "rgba(230,236,244,0.62)", "textWrap": "pretty"}}>{t("Built for large enterprises and public administrations. Agent teams continuously test your code, applications and infrastructure, and prove every finding with evidence and a fix.", "Pensada para grandes empresas y administraciones públicas. Equipos de agentes evalúan de forma continua tu código, tus aplicaciones y tu infraestructura, y demuestran cada hallazgo con evidencias y una solución.")}</p>
         <div style={{"display": "flex", "gap": "12px", "flexWrap": "wrap", "justifyContent": "center"}}>
-          <Link href={accessPath} style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 34px -6px rgba(75,240,192,0.7)"}} className="nx-hover-8">{t("Request access", "Solicitar acceso")}</Link>
-          <Link href={demoPath} style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#E6ECF4", "background": "rgba(255,255,255,0.05)", "border": "1px solid rgba(255,255,255,0.12)", "backdropFilter": "blur(12px)"}} className="nx-hover-9">{t("Book a demo", "Reservar demo")}</Link>
+          <Link href={demoPath} style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 34px -6px rgba(75,240,192,0.7)"}} className="nx-hover-8">{t("Request a demo", "Solicitar demo")}</Link>
         </div>
-        <span style={{"marginTop": "-12px", "fontSize": "13px", "color": "rgba(230,236,244,0.5)"}}>{t("Want to meet us first? Book a demo, no commitment. Platform access is by invitation.", "¿Quieres conocernos primero? Reserva una demo sin compromiso. El acceso a la plataforma es por invitación.")}</span>
+        <span style={{"marginTop": "-12px", "fontSize": "13px", "color": "rgba(230,236,244,0.5)"}}>{t("See the platform working and tell us what you want tested. No commitment.", "Mira la plataforma en funcionamiento y cuéntanos qué quieres evaluar. Sin compromiso.")}</span>
         <div style={{"display": "flex", "gap": "8px", "flexWrap": "wrap", "justifyContent": "center", "fontFamily": "'Geist Mono',monospace", "fontSize": "12px"}}>
           <a href={"#code"} style={{"display": "inline-flex", "alignItems": "center", "gap": "8px", "padding": "8px 13px", "borderRadius": "10px", "color": "rgba(230,236,244,0.8)", "background": "rgba(255,255,255,0.04)", "border": "1px solid rgba(255,255,255,0.1)"}} className="nx-hover-10"><span style={{"color": "#4BF0C0"}}>01</span>{t("Code + PR monitoring", "Código + revisión de PRs")}</a>
           <a href={"#external"} style={{"display": "inline-flex", "alignItems": "center", "gap": "8px", "padding": "8px 13px", "borderRadius": "10px", "color": "rgba(230,236,244,0.8)", "background": "rgba(255,255,255,0.04)", "border": "1px solid rgba(255,255,255,0.1)"}} className="nx-hover-11"><span style={{"color": "#4BF0C0"}}>02</span>{t("External attack surface red team", "Red team de superficie externa")}</a>
@@ -190,20 +182,6 @@ export default function LandingPage({ locale }) {
         <div style={{"padding": "22px 24px", "borderRadius": "16px", "background": "linear-gradient(180deg,rgba(255,255,255,0.045),rgba(255,255,255,0.015))", "border": "1px solid rgba(255,255,255,0.07)", "display": "flex", "flexDirection": "column", "gap": "6px"}}><span style={{"fontSize": "28px", "fontWeight": "500", "letterSpacing": "-0.02em"}}>{t("Fits your stack", "Se integra contigo")}</span><span style={{"fontFamily": "'Geist Mono',monospace", "fontSize": "11px", "letterSpacing": "0.1em", "color": "rgba(230,236,244,0.5)"}}>GITHUB · CI/CD · API</span></div>
       </section>
 
-
-      <section id="europe" style={{"width": "100%", "maxWidth": "1180px", "padding": "110px 0 0"}}>
-        <div style={{"padding": "clamp(24px,4vw,44px)", "borderRadius": "26px", "display": "flex", "flexDirection": "column", "gap": "32px", "background": "linear-gradient(135deg,rgba(60,110,255,0.14),rgba(255,255,255,0.02) 60%)", "border": "1px solid rgba(120,155,255,0.3)"}}>
-          <div style={{"display": "flex", "flexDirection": "column", "gap": "14px", "maxWidth": "780px"}}>
-            <span style={{"display": "inline-flex", "alignItems": "center", "gap": "10px", "fontFamily": "'Geist Mono',monospace", "fontSize": "11px", "letterSpacing": "0.16em", "color": "#4BF0C0"}}><Flags/>{t("TECHNOLOGICAL SOVEREIGNTY", "SOBERANÍA TECNOLÓGICA")}</span>
-            <h2 style={{"margin": "0", "fontSize": "clamp(30px,4vw,46px)", "lineHeight": "1.08", "fontWeight": "500", "letterSpacing": "-0.03em", "textWrap": "balance"}}>{t("Spanish technology. European by conviction.", "Tecnología española. Europea por convicción.")}</h2>
-            <p style={{"margin": "0", "fontSize": "16px", "lineHeight": "1.6", "color": "rgba(230,236,244,0.7)", "textWrap": "pretty"}}>{t("Knowing where your organization is vulnerable is strategic information. Xcalon gives European companies and public administrations a home-grown option for one of the most sensitive functions in cybersecurity.", "Saber dónde es vulnerable tu organización es información estratégica. Xcalon ofrece a las empresas y administraciones públicas europeas una alternativa propia para una de las funciones más sensibles de la ciberseguridad.")}</p>
-          </div>
-          <div style={{"display": "grid", "gridTemplateColumns": "repeat(auto-fit,minmax(230px,1fr))", "gap": "12px"}}>
-            {europe.map(item => <article key={item.t} style={{"padding": "20px", "borderRadius": "16px", "display": "flex", "flexDirection": "column", "gap": "8px", "background": "rgba(6,8,12,0.5)", "border": "1px solid rgba(255,255,255,0.08)"}}><h3 style={{"margin": "0", "fontSize": "17px", "fontWeight": "500"}}>{item.t}</h3><p style={{"margin": "0", "fontSize": "13.5px", "lineHeight": "1.55", "color": "rgba(230,236,244,0.62)", "textWrap": "pretty"}}>{item.d}</p></article>)}
-          </div>
-          <Link href={demoPath} style={{"alignSelf": "flex-start", "fontSize": "15px", "fontWeight": "500"}}>{t("Talk to the team in Spain →", "Habla con el equipo en España →")}</Link>
-        </div>
-      </section>
 
       <section id={"platform"} style={{"width": "100%", "maxWidth": "1180px", "padding": "110px 0 0", "display": "flex", "flexDirection": "column", "gap": "36px"}}>
         <div style={{"display": "flex", "flexDirection": "column", "gap": "12px", "maxWidth": "720px"}}>
@@ -497,10 +475,9 @@ export default function LandingPage({ locale }) {
         <div style={{"position": "relative", "overflow": "hidden", "padding": "64px 32px", "borderRadius": "26px", "display": "flex", "flexDirection": "column", "alignItems": "center", "gap": "20px", "textAlign": "center", "background": "linear-gradient(180deg,rgba(75,240,192,0.09),rgba(255,255,255,0.02))", "backdropFilter": "blur(24px)", "border": "1px solid rgba(75,240,192,0.28)", "boxShadow": "inset 0 1px 0 rgba(255,255,255,0.08),0 0 100px -40px rgba(75,240,192,0.6)"}}>
           <svg width={"56"} height={"56"} viewBox={"0 0 32 32"} style={{"filter": "drop-shadow(0 0 12px rgba(75,240,192,0.7))"}}><polygon points={"16,3 29,16 16,29 3,16"} fill={"#020504"} stroke={"#4BF0C0"} strokeWidth={"1.6"} strokeLinejoin={"miter"}></polygon></svg>
           <h2 style={{"margin": "0", "fontSize": "clamp(30px,4.4vw,52px)", "lineHeight": "1.08", "fontWeight": "500", "letterSpacing": "-0.03em"}}>{t("Find your vulnerabilities", "Encuentra tus vulnerabilidades")}<br />{t("before they", "antes de que")} <span style={{"color": "#4BF0C0", "whiteSpace": "nowrap"}}>{typed}<span style={{"display": "inline-block", "width": "0.08em", "height": "0.9em", "marginLeft": "3px", "verticalAlign": "-0.08em", "background": "#4BF0C0", "animation": "nxblink 1s steps(1) infinite"}}></span></span></h2>
-          <p style={{"margin": "0", "maxWidth": "560px", "fontSize": "16px", "lineHeight": "1.6", "color": "rgba(230,236,244,0.62)", "textWrap": "pretty"}}>{t("Book a demo to meet us and see the platform working. If you already know what you want tested, request access and tell us the scope.", "Reserva una demo para conocernos y ver la plataforma en funcionamiento. Si ya sabes qué quieres evaluar, solicita acceso y cuéntanos el alcance.")}</p>
+          <p style={{"margin": "0", "maxWidth": "560px", "fontSize": "16px", "lineHeight": "1.6", "color": "rgba(230,236,244,0.62)", "textWrap": "pretty"}}>{t("Request a demo to meet us, see the platform working and discuss what you want tested.", "Solicita una demo para conocernos, ver la plataforma en funcionamiento y hablar de lo que quieres evaluar.")}</p>
           <div style={{"display": "flex", "gap": "12px", "flexWrap": "wrap", "justifyContent": "center"}}>
-            <Link href={accessPath} style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 34px -6px rgba(75,240,192,0.7)"}} className="nx-hover-16">{t("Request access", "Solicitar acceso")}</Link>
-            <Link href={demoPath} style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#E6ECF4", "background": "rgba(255,255,255,0.05)", "border": "1px solid rgba(255,255,255,0.12)"}} className="nx-hover-17">{t("Book a demo", "Reservar demo")}</Link>
+            <Link href={demoPath} style={{"padding": "14px 24px", "borderRadius": "12px", "fontWeight": "500", "fontSize": "15px", "color": "#04070a", "background": "#4BF0C0", "boxShadow": "0 0 34px -6px rgba(75,240,192,0.7)"}} className="nx-hover-16">{t("Request a demo", "Solicitar demo")}</Link>
           </div>
         </div>
       </section>
