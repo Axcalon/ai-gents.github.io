@@ -1,8 +1,9 @@
 """Print the test files a pull request can affect, one per line, or ALL.
 
 Reads the changed paths (old and new names, NUL- or newline-separated) on stdin.
-A test file is selected when it changed, when it imports a changed module or any
-module that transitively imports one, or when it, or a module it directly
+A test file is selected when it changed, when it imports a changed module or a
+module at most --importer-depth imports away from one (0 follows every
+importer), or when it, or a module it directly
 imports, names a changed data file (by repository path, file name, or a glob
 string literal that matches it, which for a Python module counts only in a
 test file that walks the sources); package data also reaches the tests that
@@ -92,7 +93,8 @@ def names_file(source: str, globs: list[str], path: str, any_glob: bool) -> bool
                for pattern in globs)
 
 
-def select(root: Path, changed: list[str], test_roots: list[str], run_all: str) -> list[str] | None:
+def select(root: Path, changed: list[str], test_roots: list[str], run_all: str,
+           importer_depth: int = 2) -> list[str] | None:
     if run_all and any(re.search(run_all, path) for path in changed):
         return None
     if not changed:
@@ -154,12 +156,13 @@ def select(root: Path, changed: list[str], test_roots: list[str], run_all: str) 
     if removed_modules:
         seeds.update(path for path, names in imported.items() if names & removed_modules)
 
-    reached, frontier = set(seeds), list(seeds)
-    while frontier:
-        for importer in importers.get(frontier.pop(), ()):
-            if importer not in reached:
-                reached.add(importer)
-                frontier.append(importer)
+    # Through large modules nearly every test imports nearly every module. The tests near a change are the
+    # ones that exercise it, so importers are followed a bounded number of steps, nearest first.
+    reached, frontier, steps = set(seeds), set(seeds), 0
+    while frontier and (importer_depth == 0 or steps < importer_depth):
+        frontier = {importer for path in frontier for importer in importers.get(path, ())} - reached
+        reached |= frontier
+        steps += 1
     # A data file reaches the tests that name it and the tests that import a module naming it; following
     # importers further would pull in every caller of a generic file loader.
     reached |= {path for path in data_readers if is_test(path)}
@@ -172,9 +175,10 @@ def main() -> None:
     parser.add_argument("--root", default=".")
     parser.add_argument("--tests", nargs="+", default=["tests"])
     parser.add_argument("--run-all", default="")
+    parser.add_argument("--importer-depth", type=int, default=2)
     args = parser.parse_args()
     changed = [line for line in sys.stdin.read().replace("\0", "\n").splitlines() if line]
-    selected = select(Path(args.root).resolve(), changed, args.tests, args.run_all)
+    selected = select(Path(args.root).resolve(), changed, args.tests, args.run_all, args.importer_depth)
     sys.stdout.write("ALL\n" if selected is None else "".join(f"{path}\n" for path in selected))
 
 

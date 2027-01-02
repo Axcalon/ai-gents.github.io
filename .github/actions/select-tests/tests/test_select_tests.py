@@ -47,6 +47,19 @@ def test_a_module_change_runs_its_tests_and_those_of_every_module_built_on_it(tm
     assert chosen(root, "app/core.py") == ["tests/test_core.py", "tests/test_service.py"]
 
 
+def test_importers_are_followed_only_as_far_as_the_limit(tmp_path):
+    root = repo(tmp_path, {**LAYOUT, "app/api.py": "import app.service\n", "app/main.py": "import app.api\n",
+                           "tests/test_api.py": "import app.api\n", "tests/test_main.py": "import app.main\n"})
+
+    def names(**limit):
+        return [Path(path).stem for path in select_tests.select(root, ["app/core.py"], ["tests"], RUN_ALL, **limit)]
+
+    assert names(importer_depth=1) == ["test_core"]
+    assert names() == ["test_core", "test_service"]
+    assert names(importer_depth=3) == ["test_api", "test_core", "test_service"]
+    assert names(importer_depth=0) == ["test_api", "test_core", "test_main", "test_service"]
+
+
 def test_a_prompt_change_runs_only_the_tests_of_the_code_that_loads_it(tmp_path):
     root = repo(tmp_path, LAYOUT)
     assert chosen(root, "app/agent_chack.yaml") == ["tests/test_prompt.py"]
@@ -111,7 +124,7 @@ def run_action(tmp_path, change):
     temp, output = tmp_path / "runner", tmp_path / "output"
     temp.mkdir()
     env = {**os.environ, "RUNNER_TEMP": str(temp), "GITHUB_OUTPUT": str(output), "TESTS": "tests",
-           "RUN_ALL": "", "EVENT": "pull_request", "GITHUB_ACTION_PATH": str(action.parent)}
+           "RUN_ALL": "", "IMPORTER_DEPTH": "2", "EVENT": "pull_request", "GITHUB_ACTION_PATH": str(action.parent)}
     subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env, check=True, capture_output=True)
     return output.read_text().split("\n"), (temp / "selected-tests").read_text().split()
 
